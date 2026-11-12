@@ -181,6 +181,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.routes()
 	s.startDuplexCleanup()
+	if workbenchTraceEnabled() {
+		workbenchTraceJournal()
+	}
 	return s, nil
 }
 
