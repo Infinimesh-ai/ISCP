@@ -3,11 +3,13 @@
 package iscprelayreference
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -293,6 +295,13 @@ func (s *Server) bindSelf(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if active, err := s.duplexAuthorityActive(r.Context()); err != nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, err)
+		return
+	} else if active && !s.nodeOwnedDevice(r.Context(), req.Identity) {
+		s.bindDuplexIdentity(w, r, req.Identity)
+		return
+	}
 	s.bindIdentity(w, r, req.Identity)
 }
 
@@ -415,6 +424,26 @@ func (s *Server) consumeTicket(ticketID string, maxUses int) error {
 }
 
 func (s *Server) refreshAccess(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Managed != nil && r.Method == http.MethodPost {
+		// Operator-bound devices have no node ownership; they use the
+		// standard duplex refresh even beside a managed adapter.
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 16385))
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		var probe struct {
+			Refresh string `json:"refresh"`
+		}
+		if json.Unmarshal(raw, &probe) == nil && s.operatorBoundRefresh(r.Context(), probe.Refresh) {
+			if s.refreshDuplexCredentials(w, r, probe.Refresh) {
+				return
+			}
+			httpx.WriteError(w, http.StatusUnauthorized, iscperrors.New(iscperrors.CodeAccessInvalid, "refresh credential invalid"))
+			return
+		}
+	}
 	if s.cfg.Managed != nil {
 		raw, err := s.cfg.Managed.Refresh(r)
 		if err != nil {
