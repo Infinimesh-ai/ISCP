@@ -57,6 +57,23 @@ func ReconcileAdmission(ctx context.Context, tx pgx.Tx, domain, sender string, s
 	return AdmissionResult{State: "absent"}, nil
 }
 
+// NotAfterClockAllowance bounds how far a sender's whole-second not_after may
+// exceed this Relay's now+TTL. The sender truncates its own clock reading to a
+// second, so with any positive clock offset a deadline computed just after a
+// second boundary lands up to one second beyond the Relay's bound. Without the
+// allowance about offset/1s of submissions were rejected as deadline_expired.
+// Stored expiry is still capped at the Relay's own now+TTL.
+const NotAfterClockAllowance = 2 * time.Second
+
+// AdmissionDeadline validates a submission's not_after against the Relay clock.
+func AdmissionDeadline(notAfter string, ttlSeconds int, now time.Time) (time.Time, bool) {
+	deadline := duplex.Time(notAfter)
+	if deadline.IsZero() || !now.Before(deadline) || deadline.After(now.Add(time.Duration(ttlSeconds)*time.Second+NotAfterClockAllowance)) {
+		return deadline, false
+	}
+	return deadline, true
+}
+
 // AdmitEnvelope inserts message+original signed acceptance in the caller's
 // transaction. The caller emits accepted only after Commit succeeds.
 func AdmitEnvelope(ctx context.Context, tx pgx.Tx, scope, domain, sender, relay string, sub duplex.Submission, signer identity.Device, now time.Time) (AdmissionResult, error) {
@@ -71,8 +88,8 @@ func AdmitEnvelope(ctx context.Context, tx pgx.Tx, scope, domain, sender, relay 
 	if env.DomainID != domain || env.SenderDeviceID != sender || env.Route.RelayID != relay {
 		return AdmissionResult{Code: "sender_mismatch"}, nil
 	}
-	deadline := duplex.Time(sub.NotAfter)
-	if !now.Before(deadline) || deadline.After(now.Add(time.Duration(env.Route.TTLSeconds)*time.Second)) {
+	deadline, ok := AdmissionDeadline(sub.NotAfter, env.Route.TTLSeconds, now)
+	if !ok {
 		return AdmissionResult{Code: "deadline_expired"}, nil
 	}
 	expires := now.Add(time.Duration(env.Route.TTLSeconds) * time.Second)
