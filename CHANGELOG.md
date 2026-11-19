@@ -11,6 +11,12 @@ endpoints gain normative typed responses.
 
 ### Spec
 
+- spec/authentication-operation-recovery-v2.md §7.1: superseded issuances in
+  `control.credentials.v2` may be retired in the admitting transaction once
+  terminal, acknowledged, not the projected highest generation and outside the
+  newest N (≥ 2) records. A credential only proves connection validity; business
+  reconnection uses the application's task index. Retired keys report absent
+  and cannot be re-admitted because admission rechecks the generation.
 - Freeze the query-parameter URL form for trust read endpoints and gate the
   spec endpoint lists against the OpenAPI method manifest in CI (#5).
 - Normative typed responses for the trust reads: `iscp.trust.device_status.v2`,

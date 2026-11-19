@@ -67,6 +67,8 @@ HTTP 200 为状态/结果/处置；400 格式错误、401 认证失败、403 权
 状态包含 admitted/running/succeeded/failed/cancelled/absent/unknown/conflict/
 namespace_closed。admitted/running 的历史完整、code=none、结果摘要为 null；
 终态保留结果摘要，code 为 none 或 result_expired。absent 还要求 record_version=0。
+对 `control.credentials.v2`，历史完整指凭据代数历史连续；按 §7.1 退役的被取代签发
+报告为 absent，且永远不能再次准入。
 history_unavailable 只能是 unknown 且历史不完整；commit_unknown/effect_unknown
 对应历史完整但本次结果不明；conflict 不披露结果；关闭命名空间返回相应 code 和
 历史不完整。absence 需持同键锁完成准入屏障，只是某个时点的观察，只有 recover
@@ -208,6 +210,35 @@ issuer 独立存储用同逻辑顺序与持久 CAS，不宣称跨服务单事务
 命名空间仍准入时墓碑永久保留；删除去重历史前永久关闭 actor 命名空间、隔离
 所有 writer 并保留关闭标记。恢复出不完整历史返回 unknown/closed，不从空表或
 新 history_id 推断完整。
+
+### 7.1 被取代的凭据签发（修订，2026-11-19）
+
+本节只适用于 issuer 命名空间 `control.credentials.v2`（`credential.renew` 和
+`credential.recover`）。签发的凭据只证明签发时该设备的连接是有效的；同一设备一旦
+有了更新的代数，旧签发就没有恢复、对账或审计意义。业务断线恢复依靠应用自己的
+任务索引，不依靠凭据签发历史。因此上文七天结果保留和逐键墓碑规则不适用于被取代
+的凭据签发。
+
+issuer 可以在准入新记录的同一加锁事务里，退役同时满足以下条件的记录及其父子状态：
+
+1. 已是终态（`succeeded`、`failed` 或 `cancelled`），并带签名结果；
+2. 已有签名处置；
+3. 不是代数最高的成功签发，后者仍是投影给对端的凭据；
+4. 不在该设备命名空间按创建时间和代数排序的最新 N 条之内，N ≥ 2（参考实现 N = 4）。
+
+没有处置、未解决或结果未知的记录永不退役。最新 N 条保证丢失的 ACK/查询响应，
+以及引用该设备上一个已关闭操作的 predecessor，仍能精确重放。一个设备是其命名空间
+唯一的主体，本地 journal 仍有待处理操作时不会准入后继，因此符合规范的客户端
+不会看到自己待处理的键被退役。
+
+安全性：已退役键的 recover 请求带的代数前置条件低于当前代数，会得到签名的
+`failed` 结果（code 为 `generation_conflict`），不能再次签发，也不推进代数。
+对已退役键的查询或 ACK 返回 `absent` 且 `history_complete=true`：absent 从不
+允许重新准入，准入总会重新检查代数前置条件。退役不重置代数或 `history_id`，
+也不关闭命名空间；可以保留已退役条数的汇总计数。从早于保留窗口的 journal
+恢复的客户端不在这些保证之内，与任何恢复状态一样由运维重置。允许在 writer 隔离下
+用同一规则对已有历史做一次性维护压缩。Relay 命名空间
+`control.relay-credentials.v2` 除非另行修订，仍适用上文的一般规则。
 
 ## 8 共同客户端 API 与代次
 

@@ -95,7 +95,9 @@ terminal state, never absent. Missing/incomplete history produces
 unknown/history_unavailable with `history_complete=false`; uncertain commit or
 external effect produces unknown/commit_unknown or unknown/effect_unknown.
 An absent lookup requires complete continuous history and a completed admission
-barrier under the same key lock. Absence is only a point-in-time observation;
+barrier under the same key lock. For `control.credentials.v2`, history is the
+continuous credential generation history; a superseded issuance retired under
+§7.1 is reported absent and can never be admitted again. Absence is only a point-in-time observation;
 only the atomic recover transaction can subsequently admit the original intent.
 Existing JingSi `not_started` remains its permanent negative admission fence.
 
@@ -312,6 +314,48 @@ admits requests. Before pruning them, permanently close the actor namespace,
 fence all writers and retain a closure marker that forbids its reuse. A restored
 database without complete history is unknown/closed and cannot admit an old ID.
 A fresh history ID or empty table cannot establish completeness.
+
+### 7.1 Superseded credential issuance (amendment, 2026-11-19)
+
+This subsection applies only to the issuer namespace `control.credentials.v2`
+(`credential.renew` and `credential.recover`). An issued credential only proves
+that the device's connection was authorized when it was issued. Once a newer
+generation exists for the same device, an older issuance has no recovery,
+reconciliation or audit meaning. Reconnection of business work is reconciled
+through the application's own task index, never through credential issuance
+history. The seven-day result retention and per-key tombstone rules above
+therefore do not apply to superseded credential issuances.
+
+In the same locked transaction that admits a record, the issuer may retire a
+record together with its child/parent state when all of these hold:
+
+1. it is terminal (`succeeded`, `failed` or `cancelled`) with a signed result;
+2. it has a signed disposition;
+3. it is not the highest-generation succeeded issuance, which remains the
+   credential projected to peers;
+4. it is not among the newest N records of the device's namespace by creation
+   time and generation, with N ≥ 2 (reference implementation: N = 4).
+
+Records without a disposition, unresolved records and records with unknown
+outcome are never retired. The N newest records keep a lost ACK or lookup
+response, and a predecessor reference to the device's last closed operation,
+exactly replayable. One device is the only subject of its namespace and admits
+no successor while its own journal holds a pending operation, so a conforming
+client never observes retirement of its own pending key.
+
+Safety: a recover request for a retired key carries a credential generation
+precondition below the current generation and receives a signed `failed`
+result with code `generation_conflict`; it cannot issue again or advance the
+generation. A lookup or ACK of a retired key observes `absent` with
+`history_complete=true`, because absence never permits re-admission:
+admission always rechecks the generation precondition. Retirement never resets
+the generation or `history_id` and never closes the namespace; an aggregate
+count of retired records may be kept. A client restored from a journal older
+than the retained window is outside these guarantees and is reset by its
+operator, as for any restored state. A one-time maintenance compaction that
+applies the same rule to existing history is permitted under the writer fence.
+The Relay namespace `control.relay-credentials.v2` keeps the general rule above
+unless it is amended separately.
 
 ## 8 Shared client API and generation rules
 
