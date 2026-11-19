@@ -256,7 +256,10 @@ func (s *Server) duplexConnect(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case "submit", "submit.query":
-			if !c.enqueue(f, len(raw)) {
+			kind := workbenchSubmitKind(f.Envelope)
+			traceWorkbenchEnvelope(f.MessageID, kind, "relay.submit_received", "ok")
+			if !c.enqueue(f, len(raw), kind) {
+				traceWorkbenchEnvelope(f.MessageID, kind, "relay.submit_admission", "queue_full")
 				c.close("resource_exhausted", 1011)
 				return
 			}
@@ -501,7 +504,7 @@ func (c *duplexConnection) authenticate(f duplex.Frame, initial bool) error {
 	c.mu.Unlock()
 	return nil
 }
-func (c *duplexConnection) enqueue(f duplex.Frame, size int) bool {
+func (c *duplexConnection) enqueue(f duplex.Frame, size int, kind string) bool {
 	c.queueMu.Lock()
 	if c.pendingBytes+size > 8*duplex.MaxFrameBytes {
 		c.queueMu.Unlock()
@@ -535,6 +538,7 @@ func (c *duplexConnection) enqueue(f duplex.Frame, size int) bool {
 			select {
 			case <-beforeSubmit:
 			case <-c.ctx.Done():
+				traceWorkbenchEnvelope(f.MessageID, kind, "relay.submit_admission", "connection_ended")
 				return
 			}
 		}
@@ -542,10 +546,11 @@ func (c *duplexConnection) enqueue(f duplex.Frame, size int) bool {
 			select {
 			case <-before:
 			case <-c.ctx.Done():
+				traceWorkbenchEnvelope(f.MessageID, kind, "relay.submit_admission", "connection_ended")
 				return
 			}
 		}
-		c.process(f)
+		c.process(f, kind)
 	}()
 	return true
 }
@@ -575,7 +580,15 @@ func (c *duplexConnection) locked(ctx context.Context, tx pgx.Tx, key string, hi
 	}
 	return snap, nil
 }
-func (c *duplexConnection) process(f duplex.Frame) {
+func (c *duplexConnection) process(f duplex.Frame, kind string) {
+	trace := func(stage, outcome string) { traceWorkbenchEnvelope(f.MessageID, kind, stage, outcome) }
+	sendReceipt := func(reply duplex.Frame, data bool) {
+		if c.send(reply, data) != nil {
+			trace("relay.receipt_write", "write_failed")
+		} else {
+			trace("relay.receipt_write", "ok")
+		}
+	}
 	sub := duplex.Submission{MessageID: f.MessageID, EnvelopeDigest: f.EnvelopeDigest, HistoryID: f.HistoryID, NotAfter: f.NotAfter, Envelope: f.Envelope}
 	reply := c.frame("submit.status", "")
 	reply.RequestID = f.RequestID
@@ -587,7 +600,8 @@ func (c *duplexConnection) process(f duplex.Frame) {
 	if e != nil {
 		reply.State = "unknown"
 		reply.Reason = "barrier_timeout"
-		_ = c.send(reply, true)
+		trace("relay.submit_admission", "storage_begin_failed")
+		sendReceipt(reply, true)
 		return
 	}
 	defer tx.Rollback(context.Background())
@@ -595,14 +609,17 @@ func (c *duplexConnection) process(f duplex.Frame) {
 	result := repository.AdmissionResult{}
 	if e != nil {
 		if errors.Is(e, authority.ErrRevoked) {
+			trace("relay.submit_admission", "revoked")
 			c.close("revoked", 1008)
 			return
 		}
 		if e.Error() == "authority_changed" {
+			trace("relay.submit_admission", "authority_changed")
 			c.close("authentication_failed", 1008)
 			return
 		}
 		if e.Error() == "replaced" {
+			trace("relay.submit_admission", "connection_replaced")
 			c.close("replaced", 1008)
 			return
 		}
@@ -646,31 +663,36 @@ func (c *duplexConnection) process(f duplex.Frame) {
 	if result.Code != "" {
 		reply.Kind = "rejected"
 		reply.Code = result.Code
+		traceWorkbenchEnvelopeReason(f.MessageID, kind, "relay.submit_admission", "rejected", result.Code)
 	} else if f.Kind == "submit" && result.Receipt != nil {
 		reply.Kind = "accepted"
 		reply.Receipt = result.Receipt
+		trace("relay.submit_admission", "accepted")
 		c.s.wakeDelivery(c.id.DomainID, result.Receipt.RecipientDeviceID)
 	} else {
 		reply.State = result.State
 		reply.Reason = result.Reason
 		reply.Receipt = result.Receipt
+		traceWorkbenchEnvelopeReason(f.MessageID, kind, "relay.submit_admission", "unknown", result.Reason)
 	}
 	_ = tx.Rollback(context.Background())
 	if reply.Code == "auth_required" {
-		_ = c.send(reply, false)
+		sendReceipt(reply, false)
 		return
 	}
 	// Reacquire current disclosure authority after commit. Rotation/revocation
 	// and takeover cannot pass this shared lock while a receipt is written.
 	disclosure, err := c.s.cfg.DB.Begin(ctx)
 	if err != nil {
+		trace("relay.receipt_write", "storage_begin_failed")
 		return
 	}
 	defer disclosure.Rollback(context.Background())
 	if _, err = c.locked(ctx, disclosure, f.MessageID, false); err != nil {
+		trace("relay.receipt_write", "disclosure_fenced")
 		return
 	}
-	_ = c.send(reply, true)
+	sendReceipt(reply, true)
 }
 func (c *duplexConnection) delivery() {
 	idle := duplexDeliveryIdle
@@ -731,21 +753,29 @@ func (c *duplexConnection) deliverOne() (bool, error) {
 		return false, e
 	}
 	m := messages[0]
+	trace := func(stage, outcome string) { traceWorkbenchEnvelope(m.MessageID, m.PayloadType, stage, outcome) }
+	trace("relay.delivery_claimed", "ok")
 	f := c.frame("delivery", "")
 	f.MessageID = m.MessageID
 	f.Envelope = json.RawMessage(m.EnvelopeRaw)
 	f.EnvelopeDigest, e = duplex.Digest(f.Envelope)
 	if e != nil {
+		trace("relay.delivery_write", "envelope_digest")
 		return false, e
 	}
 	if e = c.send(f, true); e != nil {
+		trace("relay.delivery_write", "write_failed")
 		return false, e
 	}
+	trace("relay.delivery_write", "ok")
 	if e = repo.MarkMessageDelivered(ctx, repository.DomainID(c.id.DomainID), m.MessageID, time.Now()); e != nil {
+		trace("relay.delivery_commit", "mark_failed")
 		return false, e
 	}
 	if e = tx.Commit(ctx); e != nil {
+		trace("relay.delivery_commit", "commit_unknown")
 		return false, e
 	}
+	trace("relay.delivery_commit", "ok")
 	return true, nil
 }

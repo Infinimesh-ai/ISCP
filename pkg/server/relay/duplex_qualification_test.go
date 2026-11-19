@@ -39,6 +39,11 @@ type duplexQualification struct {
 }
 
 func newDuplexQualification(t *testing.T) duplexQualification {
+	q, _ := newDuplexQualificationWithPeer(t)
+	return q
+}
+
+func newDuplexQualificationWithPeer(t *testing.T) (duplexQualification, string) {
 	t.Helper()
 	pool := receiveDatabase(t)
 	signerDirectory := t.TempDir()
@@ -55,7 +60,7 @@ func newDuplexQualification(t *testing.T) duplexQualification {
 	a, _ := identity.NewDevice(p, "domain-a", "qualification-a", time.Now())
 	b, _ := identity.NewDevice(p, "domain-a", "qualification-b", time.Now())
 	ca := bindDeviceForTest(t, s.Handler(), p, a, "relay-a", randomToken())
-	bindDeviceForTest(t, s.Handler(), p, b, "relay-a", randomToken())
+	cb := bindDeviceForTest(t, s.Handler(), p, b, "relay-a", randomToken())
 	tx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +72,7 @@ func newDuplexQualification(t *testing.T) duplexQualification {
 	if err = tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return duplexQualification{pool, s, h, a, b, ca.Token}
+	return duplexQualification{pool, s, h, a, b, ca.Token}, cb.Token
 }
 func qualificationEnvelope(sender, recipient, message string) envelope.SecureEnvelope {
 	return envelope.SecureEnvelope{Type: envelope.TypeSecureEnvelope, DomainID: "domain-a", MessageID: message, SessionID: "qualification-session", SenderDeviceID: sender, RecipientDeviceID: recipient, Sequence: 1, Nonce: crypto.Base64URL(crypto.RandomBytes(12)), PayloadType: "test", Route: envelope.Route{RelayID: "relay-a", TTLSeconds: 30, Priority: 5}, Ciphertext: strings.Repeat("A", 40)}
