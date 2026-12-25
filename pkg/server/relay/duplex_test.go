@@ -343,6 +343,52 @@ func TestDuplexPostgresAdmissionWakesAndDrainsRecipient(t *testing.T) {
 	t.Logf("%d admissions delivered in %s without an idle tick", burst, time.Since(started))
 }
 
+// One wake must drain the whole backlog, not one message. The backlog is
+// admitted while the recipient is offline, so no admission can wake it, and
+// the idle tick is disabled: after the recipient connects, a single further
+// admission is the only wake the delivery loop receives.
+func TestDuplexPostgresOneWakeDrainsBacklog(t *testing.T) {
+	pool := receiveDatabase(t)
+	s, e := New(Config{DomainID: "domain-a", RelayID: "relay-a", BaseURL: "http://relay.test", WebSocketURL: "ws://relay.test/v2/relay/duplex", AdminToken: "admin-test-token", ProfileGate: config.DefaultGate(config.ProfileProduction), AllowedOrigins: []string{"http://relay.test"}, DB: pool})
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.deliveryIdle = time.Hour
+	h := httptest.NewServer(s.Handler())
+	t.Cleanup(func() { s.Close(); h.Close() })
+	p := crypto.NewProvider()
+	a, _ := identity.NewDevice(p, "domain-a", "sender-a", time.Now())
+	b, _ := identity.NewDevice(p, "domain-a", "recipient-a", time.Now())
+	ca := bindDeviceForTest(t, s.Handler(), p, a, "relay-a", randomToken())
+	cb := bindDeviceForTest(t, s.Handler(), p, b, "relay-a", randomToken())
+	_, e = pool.Exec(context.Background(), `INSERT INTO iscp_relay.writer_scopes(scope_id,writer_role,writes_enabled) VALUES('relay-a',current_user,true); INSERT INTO iscp_relay.domain_authority(scope_id,domain_id,history_id,history_state,history_evidence_sha256,activated_at) VALUES('relay-a','domain-a',repeat('A',43),'continuous',repeat('B',43),now()); INSERT INTO iscp_relay.device_authority SELECT 'relay-a',domain_id,device_id,1,1,1,'active' FROM iscp_relay.devices; INSERT INTO iscp_relay.connection_owners(scope_id,domain_id,device_id) SELECT scope_id,domain_id,device_id FROM iscp_relay.device_authority; UPDATE iscp_relay.access_tokens SET credential_generation=1; UPDATE iscp_relay.refresh_tokens SET credential_generation=1`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sender := connectDuplexTest(t, h.URL, a, ca.Token)
+	const backlog = 8
+	admit := func(i int) {
+		t.Helper()
+		sender.submit(t, b.Identity.DeviceID, fmt.Sprintf("backlog-%02d", i), strconv.Itoa(i+2))
+		if f := sender.read(t); f.Kind != "accepted" {
+			t.Fatal(f)
+		}
+	}
+	for i := 0; i < backlog; i++ {
+		admit(i)
+	}
+	recipient := connectDuplexTest(t, h.URL, b, cb.Token)
+	admit(backlog)
+	seen := map[string]bool{}
+	for len(seen) < backlog+1 {
+		f := recipient.read(t)
+		if f.Kind != "delivery" || seen[f.MessageID] {
+			t.Fatal(f.Kind, f.MessageID)
+		}
+		seen[f.MessageID] = true
+	}
+}
+
 func TestDuplexPostgresClientCallbackMayWaitForReceipt(t *testing.T) {
 	pool := receiveDatabase(t)
 	s, e := New(Config{DomainID: "domain-a", RelayID: "relay-a", BaseURL: "http://relay.test", AllowedOrigins: []string{"http://relay.test"}, DB: pool, AdminToken: "admin-test-token", ProfileGate: config.DefaultGate(config.ProfileProduction)})
