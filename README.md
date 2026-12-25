@@ -174,6 +174,21 @@ go install github.com/Infinimesh-ai/ISCP/tools/iscp-cli/cmd/iscp@latest
 - [Contributing guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 
+## Candidate Connectivity SDKs
+
+`pkg/iscp/relay` is a reusable duplex Relay client and credential lifecycle
+manager with durable receipt recovery and caller-owned persistence hooks.
+`pkg/iscp/control` and `pkg/server/control` are the candidate HTTPS operation
+recovery client, coordinator and authenticated server handlers described in the
+[operation recovery candidate](spec/operation-recovery.md). They are candidates,
+not a stable protocol release, and the Relay server in `pkg/server/relay` is
+unchanged by them. The example demonstrates one issuance across a lost response
+and a lost ACK:
+
+```bash
+go run ./examples/control-recovery
+```
+
 ## Release Validation
 
 The full local release gate runs tests, conformance, secret scanning,
@@ -205,4 +220,7 @@ Windows users can run the equivalent `.ps1` scripts from PowerShell.
 
 ## License
 
-ISCP is released under the [MIT License](LICENSE).
+ISCP is released under the [MIT License](LICENSE). The connectivity SDK packages
+`pkg/iscp/relay`, `pkg/iscp/control`, `pkg/server/control` and
+`examples/control-recovery` retain their [Apache-2.0 license](LICENSES/Apache-2.0.txt);
+see [NOTICE](NOTICE) and the [control provenance notice](THIRD_PARTY_NOTICES.control.txt).

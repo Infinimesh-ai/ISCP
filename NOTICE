@@ -9,3 +9,20 @@ Import-path and fixture-path changes, extracted shared functions, and the fixed
 source and destination digests are recorded in the manifest. The baseline guide
 describes the additional command/build integration changes. Importing this code
 does not relicense it as MIT or make the SparkClaw profile an upstream standard.
+
+ISCP connectivity SDK extraction, 2026-11-13
+
+Code derived from SparkClaw (Apache-2.0) is retained under Apache-2.0 in:
+  pkg/iscp/relay/
+  pkg/iscp/control/
+  pkg/server/control/
+  examples/control-recovery/
+The Apache-2.0 license is retained in LICENSES/Apache-2.0.txt.
+THIRD_PARTY_NOTICES.control.txt records the control extraction in detail.
+
+Sources: SparkClaw revision 32143be1fa81519413c1b6271ac21a0e781c1787,
+services/gateway/internal/iscpbridge and internal/iscpcontrol; independent ISCP
+fork revision f6037224d5b6742cb008ffc946a8ec1834091e91. Changes separate public
+protocol, client and server ownership and replace application-profile
+assumptions with typed interfaces. This extraction does not relicense the
+separately identified Apache-2.0 SparkClaw material as MIT.
