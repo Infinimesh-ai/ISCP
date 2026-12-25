@@ -59,6 +59,51 @@ CONNECTED -> CHALLENGE_SENT -> POP_VERIFIED -> READY -> CLOSED
 Business envelopes are accepted only in READY state. Relay receipt confirms
 relay handling only and does not imply E2E application receipt.
 
+## Delivery Receipts
+
+A delivery receipt (`iscp.delivery_receipt.v2`) reports what the Relay did
+with one envelope. It never reports that the recipient application read or
+processed the payload. This section clarifies v0.2; it changes no wire
+format, schema or receipt status value.
+
+| Status | Meaning |
+| --- | --- |
+| `accepted` | The Relay took the submission and did not refuse it. v0.2 assigns no further meaning: a sender MUST NOT infer persistence or delivery progress from it. The reference Relay does not issue it. |
+| `queued` | The envelope is persisted in the Relay queue and is pending delivery. |
+| `delivered_to_connection` | The Relay successfully wrote the envelope to the transport of one authenticated READY connection of the recipient. The envelope can still be lost after that point, for example when the connection drops before the recipient reads it. |
+| `expired` | The route TTL elapsed before the envelope reached `delivered_to_connection`. |
+| `rejected` | Relay policy refused the envelope. |
+
+A 2xx response to an envelope submission carries a receipt whose status is
+`accepted`, `queued` or `delivered_to_connection`. A Relay MUST NOT return
+`expired` or `rejected` in a 2xx response; a submission it refuses is answered
+with a non-2xx error.
+
+Delivery rules, for every transport binding on which a Relay delivers
+envelopes:
+
+1. A Relay MUST record `delivered_to_connection` only after its write of the
+   envelope to the recipient's connection succeeded.
+2. A failed write, a connection that is closed, replaced or no longer
+   authenticated, and an interruption between claiming an envelope and
+   completing its write MUST NOT be recorded as `delivered_to_connection`. The
+   envelope MUST remain pending and be offered again until its TTL expires.
+   Whether a Relay returns the envelope to its queue at once or lets a claim
+   lease lapse is an implementation choice.
+3. Delivery to a connection is therefore at-least-once: a recipient can
+   receive the same `message_id` more than once, for example when the write
+   succeeded but recording it did not. A Relay MUST NOT drop a pending
+   envelope to avoid such a duplicate. Recipients handle duplicates as
+   described under "Duplicate Delivery" in spec/envelope.md.
+
+`delivered_to_connection` is not an end-to-end acknowledgement. v0.2 defines
+no Relay-level consumption acknowledgement and no endpoint through which a
+sender queries later receipts. An envelope is sealed under one session's keys
+(spec/session.md), so redelivery from the queue cannot carry a one-shot
+response across a new handshake: an application that must learn the outcome
+of a request after a disconnect reconciles at the application layer, for
+example with an idempotency key or a status query.
+
 ## Fork reference implementation baseline
 
 The SparkClaw-aligned reference Relay in this fork continuously receives queued

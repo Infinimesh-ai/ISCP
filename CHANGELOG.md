@@ -17,6 +17,16 @@ endpoints gain normative typed responses.
   newest N (≥ 2) records. A credential only proves connection validity; business
   reconnection uses the application's task index. Retired keys report absent
   and cannot be re-admitted because admission rechecks the generation.
+- spec/relay.md "Delivery Receipts": meaning of each receipt status, the
+  statuses a 2xx submission may return (`accepted`, `queued`,
+  `delivered_to_connection`), and the delivery rules: record
+  `delivered_to_connection` only after a successful write, keep the envelope
+  pending after a failed or interrupted write, delivery to a connection is
+  at-least-once. A clarification; no wire, schema or status value changes.
+- spec/envelope.md "Duplicate Delivery": a receiver in a READY session drops a
+  duplicate envelope without ending the session, marking the peer unavailable
+  or failing in-flight requests, and records a sequence number as seen only
+  after the envelope authenticated.
 - Freeze the query-parameter URL form for trust read endpoints and gate the
   spec endpoint lists against the OpenAPI method manifest in CI (#5).
 - Normative typed responses for the trust reads: `iscp.trust.device_status.v2`,
@@ -46,6 +56,10 @@ endpoints gain normative typed responses.
   the thumbprint of the submitted key and proofs whose signature `kid`
   mismatches the identity key; verifiers of stored devices must verify
   against the stored key (#11).
+- `envelope.Decrypt` records the sequence number only after AEAD
+  authentication, so a forged envelope can no longer consume the sequence
+  number of a genuine one. `envelope.IsReplay` identifies the rejection of a
+  duplicate so callers can drop it and keep the session.
 - `provisioning`: PairingTicketV3 sign/verify, `BindGrantRoles`, v3 ticket
   store consumption.
 - `session`: Reopen/Close control frame create/verify with window, binding,
@@ -58,6 +72,10 @@ endpoints gain normative typed responses.
 - Relay: register-with-ticket verifies the full signed v3 ticket (signature,
   window, relay binding, challenge == ticket_id, role invariants); production
   requires it and gates bind-self behind the operator actor authorization.
+- Relay: the in-memory queue gains `Claim`/`Finish`; a message taken for a
+  delivery attempt keeps its quota reserved and returns to the queue when the
+  write fails. The Relay's memory path uses it in place of its own
+  reservation bookkeeping.
 - Trust Root: typed read responses, optional domain scoping, durable
   paginated revocation feed carrying device and grant subjects, and the new
   `POST /v2/trust/grants/revoke` admin endpoint.
@@ -67,6 +85,10 @@ endpoints gain normative typed responses.
 - New P0 cases: ticket v3 role bindings, session reopen, sealed recovery
   round-trip; negatives for forged KIDs, audience reversal, reopen windows,
   and cross-identity recovery blobs.
+- New `P0-SEC-021` (duplicate envelope is dropped, session stays ready,
+  forgery does not consume a sequence number) and `P1-FEAT-003` (failed
+  delivery stays pending until TTL). `P1-SVC-003` accepts any of the three
+  statuses a 2xx submission receipt may carry instead of `queued` only.
 
 ## 0.1.0 - 2026-07-04
 

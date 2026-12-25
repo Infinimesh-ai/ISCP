@@ -330,6 +330,7 @@ func p0SecurityCases() []caseDef {
 		{"P0-SEC-018", "ticket consumed by its grant audience is rejected", caseTicketAudienceReversalRejected},
 		{"P0-SEC-019", "session reopen outside window is rejected", caseReopenWindowRejected},
 		{"P0-SEC-020", "recovery blob bound to another identity fails to open", caseRecoveryTranscriptRejected},
+		{"P0-SEC-021", "duplicate envelope is dropped without ending the session", caseDuplicateEnvelopeKeepsSession},
 	}
 }
 
@@ -337,6 +338,7 @@ func p1FeatureCases() []caseDef {
 	return []caseDef{
 		{"P1-FEAT-001", "audit hash-chain changes with previous hash", caseAuditHashChain},
 		{"P1-FEAT-002", "offline queue honors TTL and priority metadata", caseQueueTTLAndPriority},
+		{"P1-FEAT-003", "failed delivery keeps the message pending until TTL", caseFailedDeliveryStaysPending},
 	}
 }
 
@@ -661,6 +663,48 @@ func caseEnvelopeReplayRejected(_ context.Context, opts Options) (map[string]str
 	return map[string]string{"rejected": "true"}, nil
 }
 
+// caseDuplicateEnvelopeKeepsSession covers spec/envelope.md "Duplicate
+// Delivery": a duplicate is rejected as a replay and identifiable as one, the
+// session keeps accepting later envelopes, and an envelope that fails
+// authentication does not consume the sequence number of the genuine one.
+func caseDuplicateEnvelopeKeepsSession(_ context.Context, opts Options) (map[string]string, error) {
+	p, _, _, sa, sb, err := readySessionFixture(opts.Now)
+	if err != nil {
+		return nil, err
+	}
+	route := envelope.Route{RelayID: "relay-a", TTLSeconds: 60, Priority: 1}
+	first, err := envelope.Encrypt(p, sa, "msg-dup-1", payload.TypeText, route, []byte("first"))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := envelope.Decrypt(p, sb, first); err != nil {
+		return nil, err
+	}
+	if _, err := envelope.Decrypt(p, sb, first); !envelope.IsReplay(err) {
+		return nil, fmt.Errorf("duplicate envelope was not rejected as a replay: %v", err)
+	}
+	if !sb.Ready() {
+		return nil, fmt.Errorf("replay rejection ended the session")
+	}
+	second, err := envelope.Encrypt(p, sa, "msg-dup-2", payload.TypeText, route, []byte("second"))
+	if err != nil {
+		return nil, err
+	}
+	forged := second
+	forged.Route.Priority = 9
+	if _, err := envelope.Decrypt(p, sb, forged); err == nil || envelope.IsReplay(err) {
+		return nil, fmt.Errorf("tampered envelope was not rejected as an authentication failure: %v", err)
+	}
+	plain, err := envelope.Decrypt(p, sb, second)
+	if err != nil {
+		return nil, fmt.Errorf("envelope after a replay and a forgery was not accepted: %w", err)
+	}
+	if string(plain) != "second" {
+		return nil, fmt.Errorf("envelope after a replay opened to the wrong payload")
+	}
+	return map[string]string{"duplicate": "dropped", "session": "ready", "forgery_consumed_sequence": "false"}, nil
+}
+
 func caseExpiredTicketRejected(_ context.Context, opts Options) (map[string]string, error) {
 	p := crypto.NewProvider()
 	issuer, err := identity.NewDevice(p, "domain-a", "phone-a", opts.Now)
@@ -773,6 +817,49 @@ func caseQueueTTLAndPriority(_ context.Context, opts Options) (map[string]string
 	return map[string]string{"delivered": "2", "expired_dropped": "true", "quota_backpressure": "true"}, nil
 }
 
+// caseFailedDeliveryStaysPending covers spec/relay.md "Delivery Receipts": a
+// message whose write to the recipient's connection fails or is interrupted
+// is not delivered, stays pending and is offered again until its TTL.
+func caseFailedDeliveryStaysPending(_ context.Context, opts Options) (map[string]string, error) {
+	now := opts.Now
+	q := queue.New(64)
+	msg := queue.Message{DomainID: "domain-a", MessageID: "retry", RecipientDeviceID: "device-b", Envelope: []byte(`{"id":"retry"}`), Priority: 5, ExpiresAt: now.Add(time.Minute)}
+	if !q.Enqueue(msg, now) {
+		return nil, fmt.Errorf("enqueue failed")
+	}
+	attempts := 0
+	for ; attempts < 3; attempts++ {
+		claim := q.Claim("domain-a", "device-b", now)
+		if claim == nil || claim.Message().MessageID != "retry" {
+			return nil, fmt.Errorf("message was lost after %d failed deliveries", attempts)
+		}
+		if q.Claim("domain-a", "device-b", now) != nil {
+			return nil, fmt.Errorf("message was offered to two delivery attempts at once")
+		}
+		claim.Finish(false, now)
+	}
+	delivered := q.Claim("domain-a", "device-b", now)
+	if delivered == nil {
+		return nil, fmt.Errorf("message was lost before a successful delivery")
+	}
+	delivered.Finish(true, now)
+	if q.Claim("domain-a", "device-b", now) != nil || q.UsedBytes() != 0 {
+		return nil, fmt.Errorf("delivered message stayed in the queue")
+	}
+	if !q.Enqueue(msg, now) {
+		return nil, fmt.Errorf("enqueue failed")
+	}
+	late := q.Claim("domain-a", "device-b", now)
+	if late == nil {
+		return nil, fmt.Errorf("claim failed")
+	}
+	late.Finish(false, now.Add(2*time.Minute))
+	if q.Claim("domain-a", "device-b", now.Add(2*time.Minute)) != nil {
+		return nil, fmt.Errorf("message returned to the queue after its TTL")
+	}
+	return map[string]string{"failed_attempts": fmt.Sprint(attempts), "redelivered": "true", "expired_dropped": "true"}, nil
+}
+
 func caseRelayEndpointHealth(ctx context.Context, opts Options) (map[string]string, error) {
 	return probeEndpoint(ctx, opts.RelayEndpoint, "relay")
 }
@@ -821,8 +908,13 @@ func caseRelayServiceWorkflow(ctx context.Context, opts Options) (map[string]str
 	if err := postServiceJSONWithBearer(ctx, endpoint+"/v2/relay/envelopes", bound.Access.Token, env, &receipt, http.StatusAccepted); err != nil {
 		return nil, err
 	}
-	if receipt["status"] != "queued" {
-		return nil, fmt.Errorf("relay receipt status mismatch")
+	// A 2xx submission receipt reports relay handling only and is one of the
+	// three non-terminal statuses (spec/relay.md, Delivery Receipts).
+	status, _ := receipt["status"].(string)
+	switch status {
+	case "accepted", "queued", "delivered_to_connection":
+	default:
+		return nil, fmt.Errorf("relay submission receipt status %q is not allowed in a 2xx response", status)
 	}
 	receiptBytes, _ := json.Marshal(receipt)
 	if strings.Contains(string(receiptBytes), "service payload") || strings.Contains(string(receiptBytes), "session_key") {
@@ -834,7 +926,7 @@ func caseRelayServiceWorkflow(ctx context.Context, opts Options) (map[string]str
 	if err := postServiceJSON(ctx, endpoint+"/v2/relay/devices/refresh-access", map[string]string{"refresh": refreshed.Refresh.Token}, nil, http.StatusUnauthorized); err != nil {
 		return nil, err
 	}
-	return map[string]string{"device_id": dev.Identity.DeviceID, "receipt_status": "queued", "revocation": "enforced"}, nil
+	return map[string]string{"device_id": dev.Identity.DeviceID, "receipt_status": status, "revocation": "enforced"}, nil
 }
 
 func caseTrustServiceWorkflow(ctx context.Context, opts Options) (map[string]string, error) {

@@ -101,8 +101,6 @@ type Server struct {
 	receiveMu         sync.Mutex
 	receivers         map[string]*receiveSlot
 	receiveClosed     bool
-	queueMu           sync.Mutex
-	reservedBytes     int
 }
 
 type credential struct {

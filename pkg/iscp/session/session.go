@@ -248,8 +248,18 @@ func (s *State) NextSend() (uint64, []byte) {
 	return seq, nonce
 }
 
+// Seen reports whether an envelope with this sequence number was already
+// accepted in the receive direction of this session.
+func (s *State) Seen(seq uint64) bool {
+	_, ok := s.seenSeq[seq]
+	return ok
+}
+
+// MarkReceived records an accepted sequence number. Callers record a sequence
+// only after its envelope authenticated, so that an unauthenticated envelope
+// can never consume the sequence number of a genuine one.
 func (s *State) MarkReceived(seq uint64) error {
-	if _, ok := s.seenSeq[seq]; ok {
+	if s.Seen(seq) {
 		return iscperrors.New(iscperrors.CodeReplayDetected, "duplicate envelope sequence")
 	}
 	s.seenSeq[seq] = struct{}{}
