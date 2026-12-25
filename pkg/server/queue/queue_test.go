@@ -70,3 +70,47 @@ func TestQueueAppliesPriorityBeforeLimit(t *testing.T) {
 		t.Fatalf("expected remaining messages in priority order, got %#v", rest)
 	}
 }
+
+func TestClaimReturnsFailedDeliveryUntilTTL(t *testing.T) {
+	now := time.Now().UTC()
+	q := New(20)
+	low := Message{DomainID: "domain-a", MessageID: "low", RecipientDeviceID: "device-b", Envelope: []byte("1234567890"), Priority: 1, ExpiresAt: now.Add(time.Minute)}
+	high := Message{DomainID: "domain-a", MessageID: "high", RecipientDeviceID: "device-b", Envelope: []byte("abcdefghij"), Priority: 9, ExpiresAt: now.Add(time.Minute)}
+	if !q.Enqueue(low, now) || !q.Enqueue(high, now) {
+		t.Fatal("enqueue")
+	}
+	if q.Claim("domain-a", "device-c", now) != nil || q.Claim("domain-b", "device-b", now) != nil {
+		t.Fatal("claim crossed recipient or domain")
+	}
+	c := q.Claim("domain-a", "device-b", now)
+	if c == nil || c.Message().MessageID != "high" {
+		t.Fatal("claim must follow priority order")
+	}
+	if q.UsedBytes() != 10 || q.ReservedBytes() != 10 {
+		t.Fatalf("claimed bytes must stay reserved: used=%d reserved=%d", q.UsedBytes(), q.ReservedBytes())
+	}
+	if q.Enqueue(Message{DomainID: "domain-a", MessageID: "extra", RecipientDeviceID: "device-b", Envelope: []byte("x"), ExpiresAt: now.Add(time.Minute)}, now) {
+		t.Fatal("reserved capacity was reused while a delivery was in flight")
+	}
+	// The write failed: the message is pending again and is claimed again.
+	c.Finish(false, now)
+	c.Finish(true, now) // a second call must not drop the restored message
+	if q.UsedBytes() != 20 || q.ReservedBytes() != 0 {
+		t.Fatalf("failed delivery lost its message: used=%d reserved=%d", q.UsedBytes(), q.ReservedBytes())
+	}
+	again := q.Claim("domain-a", "device-b", now)
+	if again == nil || again.Message().MessageID != "high" {
+		t.Fatal("failed delivery was not offered again in its original order")
+	}
+	// The write succeeded: the message leaves the queue for good.
+	again.Finish(true, now)
+	last := q.Claim("domain-a", "device-b", now)
+	if last == nil || last.Message().MessageID != "low" {
+		t.Fatal("delivered message was offered again or the next one was lost")
+	}
+	// A failure reported after the TTL does not resurrect the message.
+	last.Finish(false, now.Add(2*time.Minute))
+	if q.Claim("domain-a", "device-b", now.Add(2*time.Minute)) != nil || q.UsedBytes() != 0 || q.ReservedBytes() != 0 {
+		t.Fatal("expired message returned to the queue")
+	}
+}

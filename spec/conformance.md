@@ -7,9 +7,11 @@ deployments.
 
 - P0 Core: canonicalization, identity, proof, descriptor, grant, session,
   envelope, payload registry.
-- P0 Security Negative: downgrade paths, replay, nonce reuse, route tamper,
-  unauthorized trust, revoked access, revoked trust, secret leakage.
-- P1 Feature: provisioning, offline queues, receipts, admin APIs, cleanup jobs.
+- P0 Security Negative: downgrade paths, replay, duplicate delivery, nonce
+  reuse, route tamper, unauthorized trust, revoked access, revoked trust,
+  secret leakage.
+- P1 Feature: provisioning, offline queues, redelivery after a failed write,
+  receipts, admin APIs, cleanup jobs.
 - Interoperability: SDK, Relay, Trust Root, CLI.
 
 ## Reports

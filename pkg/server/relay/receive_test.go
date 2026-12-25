@@ -67,7 +67,7 @@ func TestMemoryReceiveReservationPreservesFailedMessage(t *testing.T) {
 	if err := claimed.finish(false); err != nil {
 		t.Fatal(err)
 	}
-	if f.s.queue.UsedBytes() != relayMaxQueuedBytes || f.s.reservedBytes != 0 {
+	if f.s.queue.UsedBytes() != relayMaxQueuedBytes || f.s.queue.ReservedBytes() != 0 {
 		t.Fatal("failed claim lost its reservation")
 	}
 }

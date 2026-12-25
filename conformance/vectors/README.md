@@ -10,11 +10,14 @@ The conformance runner lives in the Go package under `conformance/`.
   envelope, and provisioning positive paths.
 - `p0_security_negative`: production profile, unsigned descriptor, proof
   challenge, grant binding, revocation epoch, session readiness, envelope AAD,
-  replay, provisioning binding, and secret redaction negative paths.
-- `p1_feature`: audit hash-chain and offline queue TTL/priority behavior.
+  replay, duplicate delivery that leaves the session ready, provisioning
+  binding, and secret redaction negative paths.
+- `p1_feature`: audit hash-chain, offline queue TTL/priority behavior, and a
+  failed delivery that stays pending until its TTL.
 - `service_interop`: Relay and Trust Root health/version checks plus Relay
   bind/refresh/revoke/envelope receipt and Trust submit/authorize/verify/revoke
-  workflows.
+  workflows. The submission receipt may be `accepted`, `queued` or
+  `delivered_to_connection`.
 - `cli_workflow`: local CLI E2E demo plus descriptor, proof, session, envelope,
   and provisioning commands with plaintext output redaction.
 

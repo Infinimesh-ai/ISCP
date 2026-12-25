@@ -18,10 +18,22 @@ type Message struct {
 }
 
 type Queue struct {
-	mu           sync.Mutex
-	messages     []Message
-	maxBytes     int
-	currentBytes int
+	mu            sync.Mutex
+	messages      []Message
+	maxBytes      int
+	currentBytes  int
+	reservedBytes int
+}
+
+// Claim is one message taken out of the queue for a single delivery attempt.
+// The message is not delivered until the attempt reports success: its bytes
+// stay reserved against the quota, and a failed or interrupted attempt puts
+// it back so that it remains pending until its TTL (spec/relay.md, Delivery
+// Receipts).
+type Claim struct {
+	q    *Queue
+	msg  Message
+	done bool
 }
 
 type MessageMetadata struct {
@@ -43,7 +55,9 @@ func (q *Queue) Enqueue(msg Message, now time.Time) bool {
 	defer q.mu.Unlock()
 	q.dropExpiredLocked(now)
 	size := len(msg.Envelope)
-	if size > q.maxBytes || q.currentBytes+size > q.maxBytes {
+	// Claimed bytes still count until the claim finishes, so a failed
+	// delivery can always return its message while other senders enqueue.
+	if size > q.maxBytes || q.currentBytes+q.reservedBytes+size > q.maxBytes {
 		return false
 	}
 	if msg.QueuedAt.IsZero() {
@@ -88,6 +102,57 @@ func (q *Queue) DequeueFor(domainID, recipient string, now time.Time, limit int)
 	return out
 }
 
+// Claim takes the next deliverable message for the recipient, in the same
+// priority and queue-time order as DequeueFor, or returns nil when none is
+// pending. The caller writes the message to the recipient's connection and
+// then calls Finish exactly once with the outcome of that write.
+func (q *Queue) Claim(domainID, recipient string, now time.Time) *Claim {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.dropExpiredLocked(now)
+	best := -1
+	for i, msg := range q.messages {
+		if msg.DomainID != domainID || msg.RecipientDeviceID != recipient {
+			continue
+		}
+		if best < 0 || msg.Priority > q.messages[best].Priority ||
+			(msg.Priority == q.messages[best].Priority && msg.QueuedAt.Before(q.messages[best].QueuedAt)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return nil
+	}
+	msg := q.messages[best]
+	q.messages = append(q.messages[:best], q.messages[best+1:]...)
+	q.recalculateBytesLocked()
+	q.reservedBytes += len(msg.Envelope)
+	return &Claim{q: q, msg: msg}
+}
+
+// Message returns the claimed message.
+func (c *Claim) Message() Message { return c.msg }
+
+// Finish ends the delivery attempt. delivered is true only when the write to
+// the recipient's connection succeeded. Otherwise the message returns to the
+// queue with its original queue time and stays pending until it expires.
+// Calls after the first have no effect.
+func (c *Claim) Finish(delivered bool, now time.Time) {
+	q := c.q
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if c.done {
+		return
+	}
+	c.done = true
+	q.reservedBytes -= len(c.msg.Envelope)
+	if delivered || now.After(c.msg.ExpiresAt) {
+		return
+	}
+	q.messages = append(q.messages, c.msg)
+	q.currentBytes += len(c.msg.Envelope)
+}
+
 func (q *Queue) SnapshotMetadata(now time.Time) []MessageMetadata {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -123,6 +188,13 @@ func (q *Queue) UsedBytes() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.currentBytes
+}
+
+// ReservedBytes reports the bytes held by claims that have not finished.
+func (q *Queue) ReservedBytes() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.reservedBytes
 }
 
 func (q *Queue) dropExpiredLocked(now time.Time) {

@@ -270,8 +270,8 @@ func (s *Server) deliverNext(slot *receiveSlot, c *receiveConnection, id identit
 }
 
 type receiveClaim struct {
-	server  *Server
 	message queue.Message
+	memory  *queue.Claim
 	tx      pgx.Tx
 	once    sync.Once
 	err     error
@@ -279,14 +279,11 @@ type receiveClaim struct {
 
 func (s *Server) claimOne(ctx context.Context, id identity.DeviceIdentity, now time.Time) (*receiveClaim, error) {
 	if s.repo == nil {
-		s.queueMu.Lock()
-		defer s.queueMu.Unlock()
-		messages := s.queue.DequeueFor(id.DomainID, id.DeviceID, now, 1)
-		if len(messages) == 0 {
+		claimed := s.queue.Claim(id.DomainID, id.DeviceID, now)
+		if claimed == nil {
 			return nil, nil
 		}
-		s.reservedBytes += len(messages[0].Envelope)
-		return &receiveClaim{server: s, message: messages[0]}, nil
+		return &receiveClaim{message: claimed.Message(), memory: claimed}, nil
 	}
 	// A single claim retains database priority/queued_at selection order;
 	// UPDATE RETURNING does not guarantee ordering for a multi-row claim.
@@ -296,7 +293,7 @@ func (s *Server) claimOne(ctx context.Context, id identity.DeviceIdentity, now t
 	if err != nil {
 		return nil, err
 	}
-	claim := &receiveClaim{server: s, tx: tx}
+	claim := &receiveClaim{tx: tx}
 	repo := repository.NewRelayRepository(tx)
 	messages, err := repo.ClaimPendingMessagesFor(ctx, repository.DomainID(id.DomainID), id.DeviceID, now, time.Minute, 1)
 	if err != nil || len(messages) == 0 {
@@ -314,14 +311,10 @@ func (c *receiveClaim) finish(delivered bool) error {
 }
 
 func (c *receiveClaim) finishOnce(delivered bool) error {
-	s, msg := c.server, c.message
+	msg := c.message
 	if c.tx == nil {
-		s.queueMu.Lock()
-		defer s.queueMu.Unlock()
-		s.reservedBytes -= len(msg.Envelope)
-		if !delivered && time.Now().Before(msg.ExpiresAt) && !s.queue.Enqueue(msg, time.Now().UTC()) {
-			return errors.New("restore receive claim")
-		}
+		// A failed or interrupted write returns the message to the queue.
+		c.memory.Finish(delivered, time.Now().UTC())
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), receiveIOTimeout)
@@ -338,16 +331,6 @@ func (c *receiveClaim) finishOnce(delivered bool) error {
 }
 
 func (s *Server) enqueueMemory(msg queue.Message, now time.Time) bool {
-	s.queueMu.Lock()
-	defer s.queueMu.Unlock()
-	if s.reservedBytes == 0 {
-		return s.queue.Enqueue(msg, now)
-	}
-	// Claimed bytes still count until commit/release, so a failed write can
-	// always restore its message even while other senders enqueue concurrently.
-	s.queue.SnapshotMetadata(now) // Remove expired bytes before checking capacity.
-	if s.queue.UsedBytes()+s.reservedBytes+len(msg.Envelope) > relayMaxQueuedBytes {
-		return false
-	}
+	// The queue counts claimed bytes until their delivery attempt finishes.
 	return s.queue.Enqueue(msg, now)
 }

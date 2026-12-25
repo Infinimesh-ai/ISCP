@@ -11,7 +11,7 @@
 | NEG-007 | Plaintext debug in production | Profile gate rejects config/use. |
 | NEG-008 | Session payload before ready | SDK refuses delivery. |
 | NEG-009 | Route metadata tamper | AEAD authentication fails. |
-| NEG-010 | Nonce or sequence replay | Envelope receiver rejects replay. |
+| NEG-010 | Nonce or sequence replay | Envelope receiver rejects replay, keeps the session ready and accepts later envelopes. |
 | NEG-011 | Revoked access refresh | Relay rejects refresh. |
 | NEG-012 | Revoked trust grant | Trust verification rejects grant. |
 | NEG-013 | Grant audience mismatch | Trust verification rejects grant. |
