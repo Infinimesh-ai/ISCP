@@ -13,13 +13,13 @@ import (
 // The OS releases this lock on process death. Never hold it during a network
 // attempt; it protects only reading and committing the encrypted CAS checkpoint.
 func lockCredentialFile(ctx context.Context, path string) (func(), error) {
-	file, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	file, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600) // #nosec G304 -- caller-owned validated private journal path
 	if e != nil {
 		return nil, e
 	}
 	info, e := file.Stat()
 	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		file.Close()
+		_ = file.Close()
 		return nil, errors.New("invalid credential lock file")
 	}
 	for {
@@ -28,12 +28,12 @@ func lockCredentialFile(ctx context.Context, path string) (func(), error) {
 			return func() { _ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN); _ = file.Close() }, nil
 		}
 		if e != syscall.EWOULDBLOCK && e != syscall.EAGAIN {
-			file.Close()
+			_ = file.Close()
 			return nil, e
 		}
 		select {
 		case <-ctx.Done():
-			file.Close()
+			_ = file.Close()
 			return nil, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
@@ -41,7 +41,7 @@ func lockCredentialFile(ctx context.Context, path string) (func(), error) {
 }
 
 func syncCredentialDirectory(path string) error {
-	dir, err := os.Open(path)
+	dir, err := os.Open(path) // #nosec G304 -- validated private journal directory, opened only for fsync
 	if err != nil {
 		return err
 	}

@@ -189,7 +189,7 @@ func (h *Handler) challenge(w http.ResponseWriter, r *http.Request, raw []byte) 
 	}
 	h.challenges[ch.ChallengeID] = challengeEntry{ch, q.DomainID, q.DeviceID}
 	h.mu.Unlock()
-	h.write(w, ch)
+	_ = h.write(w, ch) // Transport failure ends this response; no credentials were issued.
 }
 func ErrorStatus(code string) int {
 	switch code {
@@ -213,7 +213,7 @@ func (h *Handler) failure(w http.ResponseWriter, code string, r *Request, revisi
 		http.Error(w, "control unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	h.writeStatus(w, ErrorStatus(code), e)
+	_ = h.writeStatus(w, ErrorStatus(code), e) // A failed error response cannot be retried on this writer.
 }
 func (h *Handler) write(w http.ResponseWriter, v any) error {
 	status := http.StatusOK

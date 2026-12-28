@@ -128,7 +128,7 @@ func (s *Server) duplexConnect(w http.ResponseWriter, r *http.Request) {
 	if s.duplexClosed {
 		s.duplexMu.Unlock()
 		cancel()
-		ws.Close()
+		_ = ws.Close()
 		return
 	}
 	if s.duplexAll == nil {
@@ -138,7 +138,7 @@ func (s *Server) duplexConnect(w http.ResponseWriter, r *http.Request) {
 	s.duplexMu.Unlock()
 	defer func() {
 		cancel()
-		ws.Close()
+		_ = ws.Close()
 		c.done.Wait()
 		s.duplexMu.Lock()
 		delete(s.duplexAll, c)
@@ -188,7 +188,7 @@ func (s *Server) duplexConnect(w http.ResponseWriter, r *http.Request) {
 	s.duplexMu.Unlock()
 	if old != nil {
 		old.cancel()
-		old.ws.Close()
+		_ = old.ws.Close()
 	}
 	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(60 * time.Second)) })
 	_ = ws.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -300,7 +300,7 @@ func (c *duplexConnection) close(code string, closeCode int) {
 	_ = c.send(c.frame("closing", code), false)
 	_ = c.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, code), time.Now().Add(time.Second))
 	c.cancel()
-	c.ws.Close()
+	_ = c.ws.Close()
 }
 func (c *duplexConnection) send(f duplex.Frame, data bool) (result error) {
 	// A timeout must fence the actual socket before the caller releases its
@@ -343,7 +343,7 @@ func (c *duplexConnection) writer() {
 		e := c.direct(w.frame)
 		w.done <- e
 		if e != nil {
-			c.ws.Close()
+			_ = c.ws.Close()
 			return false
 		}
 		return true
@@ -396,7 +396,7 @@ func (c *duplexConnection) liveness() {
 			if !now.Before(nextPing) {
 				if c.ws.WriteControl(websocket.PingMessage, []byte("duplex"), now.Add(5*time.Second)) != nil {
 					c.cancel()
-					c.ws.Close()
+					_ = c.ws.Close()
 					return
 				}
 				nextPing = now.Add(20 * time.Second)
@@ -724,7 +724,7 @@ func (c *duplexConnection) delivery() {
 					return
 				}
 				c.cancel()
-				c.ws.Close()
+				_ = c.ws.Close()
 				return
 			}
 			if e != nil || !delivered {

@@ -289,7 +289,7 @@ func (c *RelayClient) RunOnceReady(ctx context.Context, handle func(context.Cont
 	}
 	life, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := context.AfterFunc(life, func() { ws.Close() })
+	stop := context.AfterFunc(life, func() { _ = ws.Close() })
 	defer stop()
 	ws.SetReadLimit(duplex.MaxFrameBytes)
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -339,7 +339,7 @@ func (c *RelayClient) RunOnceReady(ctx context.Context, handle func(context.Cont
 		}
 	}
 	s := &relaySocket{owner: c, ws: ws, ctx: life, cancel: cancel, ready: ready, pin: pin, epoch: epoch, request: 1, lease: lease, pending: map[string]*ReceiptFuture{}, queued: map[*ReceiptFuture]int{}, data: make(chan relayWrite, 64), control: make(chan relayWrite, 8), changed: make(chan struct{}, 1), refresh: make(chan relayRefreshHint, 1), deliveries: make(chan json.RawMessage, 64)}
-	defer func() { cancel(); ws.Close(); s.workers.Wait(); s.failPending() }()
+	defer func() { cancel(); _ = ws.Close(); s.workers.Wait(); s.failPending() }()
 	c.socketMu.Lock()
 	c.socket = s
 	c.socketMu.Unlock()

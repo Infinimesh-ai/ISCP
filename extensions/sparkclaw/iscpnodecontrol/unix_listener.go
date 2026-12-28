@@ -21,12 +21,14 @@ func ListenPrivateUnix(path string) (net.Listener, error) {
 			return nil, n.ErrConflict
 		}
 		stat, ok := st.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != uint32(os.Getuid()) {
+		// Compared as int64: a uid that does not fit the inode's uint32 owner
+		// field, or the -1 of a platform without uids, never matches.
+		if !ok || int64(stat.Uid) != int64(os.Getuid()) {
 			return nil, n.ErrDenied
 		}
 		conn, probe := net.Dial("unix", path)
 		if probe == nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, n.ErrConflict
 		}
 		if !errors.Is(probe, syscall.ECONNREFUSED) && !errors.Is(probe, syscall.ENOENT) {
@@ -47,7 +49,7 @@ func ListenPrivateUnix(path string) (net.Listener, error) {
 		return nil, e
 	}
 	if e = os.Chmod(path, 0600); e != nil {
-		l.Close()
+		_ = l.Close()
 		return nil, e
 	}
 	return l, nil

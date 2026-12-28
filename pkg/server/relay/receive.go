@@ -105,7 +105,7 @@ func (s *Server) Close() {
 	}
 	for c := range s.duplexAll {
 		c.cancel()
-		c.ws.Close()
+		_ = c.ws.Close()
 	}
 	s.duplexMu.Unlock()
 	s.duplexWG.Wait()

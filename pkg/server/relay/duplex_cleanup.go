@@ -22,6 +22,15 @@ type payloadCleanupMetrics struct {
 	lastSuccess                    atomic.Int64
 }
 
+// counterValue reports a count or Unix time that is never negative in
+// operation; a negative value is exported as zero instead of wrapping.
+func counterValue(v int64) uint64 {
+	if v < 0 {
+		return 0
+	}
+	return uint64(v)
+}
+
 func (m *payloadCleanupMetrics) write(w io.Writer) {
 	for _, metric := range []struct {
 		name, kind, help string
@@ -31,7 +40,7 @@ func (m *payloadCleanupMetrics) write(w io.Writer) {
 		{"batches_total", "counter", "Payload cleanup batches committed", m.batches.Load()},
 		{"deleted_total", "counter", "Delivered or expired payload rows removed", m.deleted.Load()},
 		{"errors_total", "counter", "Payload cleanup passes that failed", m.errors.Load()},
-		{"last_success_unixtime", "gauge", "Unix time of the latest committed cleanup batch", uint64(m.lastSuccess.Load())},
+		{"last_success_unixtime", "gauge", "Unix time of the latest committed cleanup batch", counterValue(m.lastSuccess.Load())},
 	} {
 		name := "iscp_relay_payload_cleanup_" + metric.name
 		_, _ = fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n%s %d\n", name, metric.help, name, metric.kind, name, metric.value)
@@ -57,7 +66,7 @@ func (s *Server) cleanupPayloads(ctx context.Context) {
 			return
 		}
 		s.payloadCleanup.batches.Add(1)
-		s.payloadCleanup.deleted.Add(uint64(result.Deleted))
+		s.payloadCleanup.deleted.Add(counterValue(result.Deleted))
 		s.payloadCleanup.lastSuccess.Store(time.Now().Unix())
 		if result.Deleted < cleanup.DuplexBatchSize {
 			return
