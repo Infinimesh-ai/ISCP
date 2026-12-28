@@ -141,9 +141,18 @@ func run() error {
 		}
 		defer listener.Close()
 		defer os.Remove(node.ManagedSocket)
-		// ListenPrivateUnix leaves the socket owner-only. The control forwarder
-		// runs as its own service account and reaches it through the group.
-		if e = os.Chmod(node.ManagedSocket, 0o660); e != nil { // #nosec G302 -- group access is the intended sharing with the control forwarder service; others stay excluded
+		// ListenPrivateUnix leaves the socket owner-only (0600). This widens it
+		// to the owning group, so that a control forwarder
+		// (cmd/iscp-control-forwarder) running under another account in that
+		// group can connect. The handler served here does not authenticate its
+		// caller: whoever can open the socket can call it, so this mode and the
+		// permissions of the directory holding the socket are what restrict
+		// access. Nothing in this program sets the socket's group or checks that
+		// directory; both are the operator's to arrange. An operator who runs
+		// the forwarder under the Relay's own account does not need the group
+		// bit and can tighten the socket to 0600 once the Relay is up; there is
+		// no setting for it.
+		if e = os.Chmod(node.ManagedSocket, 0o660); e != nil { // #nosec G302 -- deliberate owner and group access to the managed socket, none for others; see the comment above
 			return e
 		}
 		listeners = append(listeners, listener)

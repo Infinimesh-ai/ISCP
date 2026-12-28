@@ -63,5 +63,7 @@ type CredentialProvider interface {
 	Subscribe(ctx context.Context, binding CredentialBinding) <-chan CredentialEvent
 	// Close is the provider owner’s shutdown, the only caller cancellation that
 	// ends all shared recovery work. It does not remove persisted identity/intent.
+	// It waits for that work to end, so it must not be called from a recovery or
+	// installation callback, nor while holding a lock such a callback needs.
 	Close() error
 }
