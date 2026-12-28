@@ -76,8 +76,8 @@ func validateConfig(cfg Config) error {
 	}
 	roles := []identity.DeviceIdentity{cfg.InvitationSigner, cfg.GrantSigner, cfg.Responder}
 	for i, id := range roles {
-		for j := 0; j < i; j++ {
-			if roles[j].DeviceID == id.DeviceID || roles[j].PublicKey.Public == id.PublicKey.Public {
+		for _, earlier := range roles[:i] {
+			if earlier.DeviceID == id.DeviceID || earlier.PublicKey.Public == id.PublicKey.Public {
 				return invalid("authority_roles_must_be_separate")
 			}
 		}
