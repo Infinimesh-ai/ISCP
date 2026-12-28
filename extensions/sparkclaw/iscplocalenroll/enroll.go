@@ -193,7 +193,7 @@ func loadEnrollment(path string) (iscpbridge.EnrollmentBundle, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 512<<10 || info.Mode().Perm()&0077 != 0 {
 		return bundle, errors.New("existing enrollment must be a bounded private regular file")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- enrollment path from the operator options, just checked to be a bounded private regular file
 	if err != nil {
 		return bundle, errors.New("read existing enrollment")
 	}

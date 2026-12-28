@@ -51,7 +51,7 @@ func newRecorder(directory string) *recorder {
 	if !filepath.IsAbs(directory) {
 		return nil
 	}
-	info, err := os.Lstat(directory)
+	info, err := os.Lstat(directory) // #nosec G703 -- trace directory from the process's own environment, set by the operator; required absolute and owner-only below
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return nil
 	}

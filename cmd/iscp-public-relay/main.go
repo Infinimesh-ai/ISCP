@@ -141,7 +141,9 @@ func run() error {
 		}
 		defer listener.Close()
 		defer os.Remove(node.ManagedSocket)
-		if e = os.Chmod(node.ManagedSocket, 0o660); e != nil {
+		// ListenPrivateUnix leaves the socket owner-only. The control forwarder
+		// runs as its own service account and reaches it through the group.
+		if e = os.Chmod(node.ManagedSocket, 0o660); e != nil { // #nosec G302 -- group access is the intended sharing with the control forwarder service; others stay excluded
 			return e
 		}
 		listeners = append(listeners, listener)

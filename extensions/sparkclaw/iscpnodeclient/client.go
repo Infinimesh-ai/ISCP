@@ -134,7 +134,7 @@ func (cl *Client) read(name string, out any) error {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 4<<20 {
 		return iscpnodeissuer.ErrInvalid
 	}
-	raw, e := os.ReadFile(path)
+	raw, e := os.ReadFile(path) // #nosec G304 -- journal name fixed in this package, inside the client's private directory; just checked regular, private and bounded
 	if e != nil {
 		return e
 	}

@@ -96,7 +96,7 @@ func persistentSigner(provider crypto.Provider, cfg Config, now time.Time) (iden
 	if err = os.Rename(f.Name(), cfg.SignerFile); err != nil {
 		return identity.Device{}, err
 	}
-	parent, err := os.Open(directory)
+	parent, err := os.Open(directory) // #nosec G304 -- directory of the operator-configured signer file, checked above to be 0700 and not a symlink; opened only for fsync
 	if err != nil {
 		return identity.Device{}, err
 	}

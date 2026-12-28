@@ -499,7 +499,7 @@ func SaveDeviceIdentity(path string, id identity.DeviceIdentity) error {
 	if err != nil {
 		return errors.New("encode device identity")
 	}
-	return os.WriteFile(path, append(raw, '\n'), 0o644)
+	return os.WriteFile(path, append(raw, '\n'), 0o644) // #nosec G306 -- public device identity without key material; other local services read it
 }
 
 // DeviceConfirmationCode derives the six-digit out-of-band confirmation code

@@ -42,7 +42,7 @@ type RelaySettings struct {
 }
 
 func LoadConfig(path string) (Config, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- Bridge configuration path chosen by the operator who starts the process
 	if err != nil {
 		return Config{}, fmt.Errorf("read Bridge config: %w", err)
 	}
@@ -144,7 +144,7 @@ func LoadPrivateTokenFile(path string) (string, error) {
 	if err := requirePrivateFile(path); err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- token file named in the operator configuration, checked private by requirePrivateFile above
 	if err != nil {
 		return "", fmt.Errorf("read Gateway token: %w", err)
 	}

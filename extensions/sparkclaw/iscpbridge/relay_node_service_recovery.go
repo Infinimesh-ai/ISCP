@@ -95,7 +95,7 @@ func RecoverNodeServiceCredentials(ctx context.Context, bundle EnrollmentBundle,
 		if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Size() > 32<<10 {
 			return zero, errors.New("invalid service recovery pending file")
 		}
-		raw, e := os.ReadFile(pendingFile)
+		raw, e := os.ReadFile(pendingFile) // #nosec G304 -- caller-configured absolute path in an owner-only directory; the file was just checked regular, private and bounded
 		if e != nil {
 			return zero, e
 		}

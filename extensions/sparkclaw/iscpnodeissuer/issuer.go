@@ -564,7 +564,7 @@ func WritePrivateAtomic(path string, raw []byte) error {
 	if e = os.Rename(f.Name(), path); e != nil {
 		return e
 	}
-	d, e := os.Open(dir)
+	d, e := os.Open(dir) // #nosec G304 -- directory of the path validated at the top of this function (owner-only, not a symlink), opened only for fsync
 	if e != nil {
 		return e
 	}

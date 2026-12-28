@@ -50,14 +50,14 @@ func run() error {
 	case "prepare-legacy-cutover":
 		e = authority.PrepareLegacyCutover(ctx, tx, *scope, *domain)
 	case "activate-legacy-cutover":
-		st, err := os.Stat(*manifestPath)
+		st, err := os.Stat(*manifestPath) // #nosec G703 -- cutover evidence path given on the command line by the operator running this maintenance tool
 		if err != nil {
 			return err
 		}
 		if st.Size() > 64<<20 {
 			return fmt.Errorf("cutover evidence exceeds 64 MiB")
 		}
-		raw, err := os.ReadFile(*manifestPath)
+		raw, err := os.ReadFile(*manifestPath) // #nosec G703 -- same operator-supplied evidence path; the size was bounded above and the content must match the evidence digest
 		if err != nil {
 			return err
 		}

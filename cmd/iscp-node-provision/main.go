@@ -42,7 +42,7 @@ func save(path string, v any) error {
 	if e != nil {
 		return e
 	}
-	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600) // #nosec G304 -- operator-chosen absolute path whose directory was just checked owner-only; O_EXCL creates the file and never opens an existing name
 	if e != nil {
 		return e
 	}

@@ -173,7 +173,7 @@ func GenerateEnrollmentRequestWithProof(directory, domainID, deviceID, hardwareC
 	if err := saveIdentityKey(keyBackend, keyringService, device.Identity, files.KeyFile, privateKey); err != nil {
 		return EnrollmentRequest{}, DeviceFiles{}, err
 	}
-	if err := os.WriteFile(files.IdentityFile, append(identityRaw, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(files.IdentityFile, append(identityRaw, '\n'), 0o644); err != nil { // #nosec G306 -- public device identity; the private key was stored separately above, and other local services read this file
 		_ = deleteIdentityKey(keyBackend, keyringService, device.Identity, files.KeyFile)
 		return EnrollmentRequest{}, DeviceFiles{}, fmt.Errorf("write device identity: %w", err)
 	}
@@ -201,7 +201,7 @@ func GenerateEnrollmentRequestWithProof(directory, domainID, deviceID, hardwareC
 }
 
 func LoadDeviceWithKeyBackend(identityFile, keyFile, keyBackend, keyringService string) (identity.Device, error) {
-	identityRaw, err := os.ReadFile(identityFile)
+	identityRaw, err := os.ReadFile(identityFile) // #nosec G304 -- identity path from the operator configuration or its device directory; the content is public and must match the key loaded below
 	if err != nil {
 		return identity.Device{}, fmt.Errorf("read device identity: %w", err)
 	}
@@ -263,7 +263,7 @@ func loadIdentityKey(backend, service string, deviceIdentity identity.DeviceIden
 		if err := requirePrivateFile(keyFile); err != nil {
 			return "", err
 		}
-		raw, err := os.ReadFile(keyFile)
+		raw, err := os.ReadFile(keyFile) // #nosec G304 -- key file path from the operator configuration, checked private by requirePrivateFile above
 		if err != nil {
 			return "", fmt.Errorf("read device identity key: %w", err)
 		}
@@ -291,7 +291,7 @@ func LoadEnrollment(path string, now time.Time) (EnrollmentBundle, error) {
 	if err := requirePrivateFile(path); err != nil {
 		return EnrollmentBundle{}, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- enrollment bundle path from the operator configuration, checked private by requirePrivateFile above
 	if err != nil {
 		return EnrollmentBundle{}, fmt.Errorf("read enrollment bundle: %w", err)
 	}
