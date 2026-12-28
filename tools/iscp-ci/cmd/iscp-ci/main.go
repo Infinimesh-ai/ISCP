@@ -13,8 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Infinimesh-ai/ISCP/pkg/iscp/config"
+	"github.com/Infinimesh-ai/ISCP/pkg/iscp/crypto"
+	"github.com/Infinimesh-ai/ISCP/pkg/server/authority"
 	"github.com/Infinimesh-ai/ISCP/pkg/server/postgres"
 	"github.com/Infinimesh-ai/ISCP/pkg/server/repository"
 )
@@ -152,7 +156,7 @@ type cyclonedxLibrary struct {
 
 func main() {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: iscp-ci <generate-schemas|generate-openapi|traceability|helm-check|postgres-check|sbom>")
+		fmt.Fprintln(os.Stderr, "usage: iscp-ci <generate-schemas|generate-openapi|traceability|helm-check|postgres-check|relay-duplex-bootstrap|sbom>")
 		os.Exit(2)
 	}
 
@@ -179,6 +183,8 @@ func main() {
 		err = validateHelm(root, rootPath)
 	case "postgres-check":
 		err = validatePostgres(root)
+	case "relay-duplex-bootstrap":
+		err = bootstrapRelayDuplex(root)
 	case "sbom":
 		err = generateSBOM(root)
 	default:
@@ -854,6 +860,102 @@ func validatePostgres(root *os.Root) error {
 	return nil
 }
 
+type relayDuplexGenesis struct {
+	Type      string `json:"type"`
+	RelayID   string `json:"relay_id"`
+	DomainID  string `json:"domain_id"`
+	HistoryID string `json:"history_id"`
+	CreatedAt string `json:"created_at"`
+	Statement string `json:"statement"`
+}
+
+type relayDuplexBootstrapSummary struct {
+	Type           string `json:"type"`
+	GeneratedAt    string `json:"generated_at"`
+	Status         string `json:"status"`
+	RelayID        string `json:"relay_id"`
+	DomainID       string `json:"domain_id"`
+	EvidenceFile   string `json:"evidence_file,omitempty"`
+	EvidenceSHA256 string `json:"evidence_sha256,omitempty"`
+}
+
+// bootstrapRelayDuplex performs the fresh-domain operator action of
+// docs/duplex-maintenance.md for the release gate's own local-lab services.
+// The Relay carries envelopes only on its duplex binding, and a domain serves
+// that binding only after this action. The gate created the services and their
+// database for this run, which is the basis of the never-served attestation;
+// the command refuses every other profile and never touches a domain whose
+// history is not already continuous.
+func bootstrapRelayDuplex(root *os.Root) error {
+	if profile := config.LoadProfileFromEnv(config.ProfileLocalLab); profile != config.ProfileLocalLab {
+		return fmt.Errorf("relay-duplex-bootstrap serves the local-lab release gate only, not profile %q", profile)
+	}
+	dsn := strings.TrimSpace(os.Getenv("ISCP_DATABASE_URL"))
+	if dsn == "" {
+		return errors.New("ISCP_DATABASE_URL is required")
+	}
+	relayID, domainID := "relay-local", "local"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.Background())
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.Background())
+	summary := relayDuplexBootstrapSummary{Type: "iscp.relay_duplex.bootstrap.v1", RelayID: relayID, DomainID: domainID}
+	var state string
+	err = tx.QueryRow(ctx, `SELECT history_state FROM iscp_relay.domain_authority WHERE scope_id=$1 AND domain_id=$2`, relayID, domainID).Scan(&state)
+	switch {
+	case err == nil && state == "continuous":
+		summary.Status = "already_active"
+	case err == nil:
+		return fmt.Errorf("domain %q has %s history; operator maintenance is required", domainID, state)
+	case errors.Is(err, pgx.ErrNoRows):
+		record := relayDuplexGenesis{
+			Type:      "iscp.relay_duplex.genesis.v1",
+			RelayID:   relayID,
+			DomainID:  domainID,
+			HistoryID: crypto.Base64URL(crypto.RandomBytes(32)),
+			CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			Statement: "local-lab services and database created by the release gate for this run; the domain has served no traffic",
+		}
+		genesis, err := json.MarshalIndent(record, "", "  ")
+		if err != nil {
+			return err
+		}
+		summary.EvidenceFile = "dist/relay-duplex-genesis.json"
+		summary.EvidenceSHA256 = crypto.Base64URL(crypto.SHA256(genesis))
+		if err := root.MkdirAll("dist", 0o750); err != nil {
+			return err
+		}
+		if err := root.WriteFile(filepath.FromSlash(summary.EvidenceFile), genesis, 0o600); err != nil {
+			return err
+		}
+		if err := authority.BootstrapEmpty(ctx, tx, relayID, domainID, record.HistoryID, summary.EvidenceSHA256, true); err != nil {
+			// A database kept from an earlier run can already hold traffic for
+			// the domain; only a newly created one qualifies.
+			return fmt.Errorf("relay duplex bootstrap refused for domain %q: %w (the gate needs a newly created local-lab database)", domainID, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		summary.Status = "bootstrapped"
+	default:
+		return err
+	}
+	summary.GeneratedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := writeJSON(root, "dist/relay-duplex-bootstrap.json", summary); err != nil {
+		return err
+	}
+	fmt.Printf("Relay duplex binding %s for domain %s; see dist/relay-duplex-bootstrap.json\n", strings.ReplaceAll(summary.Status, "_", " "), domainID)
+	return nil
+}
+
 func assertReplayNonce(name string, use func() (bool, error)) error {
 	first, err := use()
 	if err != nil {
@@ -873,7 +975,10 @@ func assertReplayNonce(name string, use func() (bool, error)) error {
 }
 
 func assertRelayPersistentQueue(ctx context.Context, repo repository.RelayRepository, now time.Time) ([]string, error) {
-	domainID := repository.DomainID("local")
+	// The queue is exercised through the repository directly, in a domain of
+	// its own: the Relay's domain is active for the duplex binding, which
+	// fences every writer but the Relay's admission path.
+	domainID := repository.DomainID("postgres-check")
 	suffix := fmt.Sprintf("%d", now.UnixNano())
 	messageID := "postgres-check-msg-" + suffix
 	recipientID := "postgres-check-recipient-" + suffix
