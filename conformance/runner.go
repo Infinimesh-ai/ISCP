@@ -13,6 +13,7 @@ import (
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/config"
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/crypto"
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/descriptor"
+	"github.com/Infinimesh-ai/ISCP/pkg/iscp/duplex"
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/envelope"
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/identity"
 	iscplog "github.com/Infinimesh-ai/ISCP/pkg/iscp/logging"
@@ -904,29 +905,61 @@ func caseRelayServiceWorkflow(ctx context.Context, opts Options) (map[string]str
 	if err != nil {
 		return nil, err
 	}
-	var receipt map[string]any
-	if err := postServiceJSONWithBearer(ctx, endpoint+"/v2/relay/envelopes", bound.Access.Token, env, &receipt, http.StatusAccepted); err != nil {
+	// HTTP submission is retired: envelopes travel on the device's one
+	// authenticated duplex connection, and the old path names that binding.
+	if err := checkRetiredRelaySubmission(ctx, endpoint+"/v2/relay/envelopes", bound.Access.Token, env); err != nil {
 		return nil, err
 	}
-	// A 2xx submission receipt reports relay handling only and is one of the
-	// three non-terminal statuses (spec/relay.md, Delivery Receipts).
-	status, _ := receipt["status"].(string)
-	switch status {
-	case "accepted", "queued", "delivered_to_connection":
-	default:
-		return nil, fmt.Errorf("relay submission receipt status %q is not allowed in a 2xx response", status)
+	signer, err := relaySignerPin(ctx, endpoint)
+	if err != nil {
+		return nil, err
 	}
-	receiptBytes, _ := json.Marshal(receipt)
-	if strings.Contains(string(receiptBytes), "service payload") || strings.Contains(string(receiptBytes), "session_key") {
+	peer, ready, err := openRelayDuplex(ctx, endpoint, dev, refreshed.Access.Token)
+	if err != nil {
+		return nil, err
+	}
+	defer peer.close()
+	if ready.Kind != "ready" || ready.DeviceID != dev.Identity.DeviceID {
+		return nil, fmt.Errorf("relay duplex answered authentication with %q %q, want ready", ready.Kind, ready.Code)
+	}
+	sub, answer, err := peer.submit(ready, env, env.MessageID, time.Duration(env.Route.TTLSeconds)*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	// An admitted submission reports relay handling only (spec/relay.md,
+	// Delivery Receipts). The duplex binding answers it with "accepted", the
+	// first of the three non-terminal statuses, and the Relay's signed receipt.
+	status := answer.Kind
+	if status != "accepted" {
+		return nil, fmt.Errorf("relay answered the duplex submission with %q %q %q, want accepted", answer.Kind, answer.Code, answer.Reason)
+	}
+	if answer.Receipt == nil {
+		return nil, fmt.Errorf("relay admitted the submission without a signed receipt")
+	}
+	if err := duplex.VerifyReceipt(*answer.Receipt, signer, sub, peer.challenge.RelayID, dev.Identity.DomainID, dev.Identity.DeviceID, env.RecipientDeviceID); err != nil {
+		return nil, err
+	}
+	if answerText := string(peer.received); strings.Contains(answerText, "service payload") || strings.Contains(answerText, "session_key") {
 		return nil, fmt.Errorf("relay receipt leaked plaintext or key material")
 	}
+	peer.close()
 	if err := postServiceJSONWithBearer(ctx, endpoint+"/v2/relay/devices/revoke-access", refreshed.Access.Token, map[string]string{"device_id": dev.Identity.DeviceID}, nil, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if err := postServiceJSON(ctx, endpoint+"/v2/relay/devices/refresh-access", map[string]string{"refresh": refreshed.Refresh.Token}, nil, http.StatusUnauthorized); err != nil {
 		return nil, err
 	}
-	return map[string]string{"device_id": dev.Identity.DeviceID, "receipt_status": status, "revocation": "enforced"}, nil
+	// Revocation blocks new connections: the revoked access no longer
+	// authenticates a duplex connection.
+	revoked, refusal, err := openRelayDuplex(ctx, endpoint, dev, refreshed.Access.Token)
+	if err != nil {
+		return nil, fmt.Errorf("relay did not answer authentication with revoked access: %w", err)
+	}
+	revoked.close()
+	if refusal.Kind != "closing" || refusal.Code != "authentication_failed" {
+		return nil, fmt.Errorf("relay answered revoked access with %q %q, want closing authentication_failed", refusal.Kind, refusal.Code)
+	}
+	return map[string]string{"device_id": dev.Identity.DeviceID, "retired_http_submission": "transport_upgrade_required", "receipt_status": status, "revocation": "enforced", "revoked_duplex_access": refusal.Code}, nil
 }
 
 func caseTrustServiceWorkflow(ctx context.Context, opts Options) (map[string]string, error) {
