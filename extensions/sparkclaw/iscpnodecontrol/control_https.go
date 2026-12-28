@@ -10,9 +10,29 @@ import (
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/identity"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var controlAction = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+
+// controlTargetPath reports whether a request addresses a path the HTTPS
+// control target forwards: the challenge path, or the operation path followed
+// by one plain action name. The path is appended to the pinned origin, so
+// nested or dot segments, an escaped form, and characters that would begin a
+// query or fragment there are refused instead of forwarded.
+func controlTargetPath(u *url.URL) bool {
+	if u.RawQuery != "" || u.RawPath != "" {
+		return false
+	}
+	if u.Path == control.ChallengePath {
+		return true
+	}
+	action, ok := strings.CutPrefix(u.Path, control.OperationPath)
+	return ok && controlAction.MatchString(action)
+}
 
 func PinnedControlHTTP(origin, certificate string) (*http.Client, error) {
 	if n.ValidateOrigin(origin, certificate, time.Now().UTC(), true) != nil {
@@ -54,7 +74,7 @@ func NewHTTPSControlTarget(origin, certificate string) (http.Handler, error) {
 		return nil, err
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.RawQuery != "" || !(r.URL.Path == control.ChallengePath || strings.HasPrefix(r.URL.Path, control.OperationPath)) {
+		if r.Method != "POST" || !controlTargetPath(r.URL) {
 			http.NotFound(w, r)
 			return
 		}
@@ -63,7 +83,7 @@ func NewHTTPSControlTarget(origin, certificate string) (http.Handler, error) {
 			http.Error(w, "invalid control request", 400)
 			return
 		}
-		req, err := http.NewRequestWithContext(r.Context(), "POST", strings.TrimRight(origin, "/")+r.URL.Path, bytes.NewReader(raw))
+		req, err := http.NewRequestWithContext(r.Context(), "POST", strings.TrimRight(origin, "/")+r.URL.Path, bytes.NewReader(raw)) // #nosec G704 -- the origin is the operator-configured authority pinned by PinnedControlHTTP; controlTargetPath admitted only a fixed control path
 		if err != nil {
 			http.Error(w, "control unavailable", 503)
 			return
@@ -72,7 +92,7 @@ func NewHTTPSControlTarget(origin, certificate string) (http.Handler, error) {
 		if token := r.Header.Get("Authorization"); token != "" {
 			req.Header.Set("Authorization", token)
 		}
-		response, err := client.Do(req)
+		response, err := client.Do(req) // #nosec G704 -- same request: pinned operator-configured origin, validated control path, redirects refused
 		if err != nil {
 			http.Error(w, "control unavailable", 503)
 			return
