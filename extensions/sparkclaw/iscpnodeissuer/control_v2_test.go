@@ -160,13 +160,14 @@ func TestControlPostgresRetainsSameResultAcrossReopen(t *testing.T) {
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
+	dsn = isolatedDatabase(t, dsn)
 	key := make([]byte, 32)
 	key[0] = 43
 	store, e := NewPostgresStore(context.Background(), dsn, key)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer store.Close() // use a fresh isolated DB supplied by the test runner
+	defer store.Close()
 
 	f, r := controlFixture(t, store)
 	first, e := f.issuer.Execute(context.Background(), r, f.client.Identity, "")
