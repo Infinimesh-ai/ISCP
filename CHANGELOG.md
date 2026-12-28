@@ -87,8 +87,15 @@ endpoints gain normative typed responses.
   and cross-identity recovery blobs.
 - New `P0-SEC-021` (duplicate envelope is dropped, session stays ready,
   forgery does not consume a sequence number) and `P1-FEAT-003` (failed
-  delivery stays pending until TTL). `P1-SVC-003` accepts any of the three
-  statuses a 2xx submission receipt may carry instead of `queued` only.
+  delivery stays pending until TTL).
+- `P1-SVC-003` follows the Relay's duplex binding. It requires the retired
+  HTTP submission path to answer 410 `transport_upgrade_required` naming
+  `iscp.relay.duplex.v1` at `/v2/relay/duplex`, submits the opaque envelope on
+  an authenticated duplex connection, verifies the signed `accepted` receipt
+  against the Relay's published key, and requires a duplex connection
+  authenticated with revoked access to be refused. The release gate
+  bootstraps its own local-lab domain for the duplex binding
+  (`scripts/relay-duplex-bootstrap.sh`) before the conformance run.
 
 ## 0.1.0 - 2026-07-04
 
