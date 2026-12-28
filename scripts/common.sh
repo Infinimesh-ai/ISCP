@@ -42,6 +42,7 @@ invoke_go() {
         -e ISCP_RELAY_PORT \
         -e ISCP_TRUST_PORT \
         -e ISCP_POSTGRES_PORT \
+        -e ISCP_RELEASE_GATE_COMPOSE \
         -v "${ISCP_REPO_ROOT}:/workspace" \
         -w /workspace \
         golang:1.25 \

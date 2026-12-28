@@ -18,6 +18,7 @@ function Get-GoCommand {
         "-e", "ISCP_PROFILE",
         "-e", "ISCP_RELAY_ENDPOINT",
         "-e", "ISCP_TRUST_ENDPOINT",
+        "-e", "ISCP_RELEASE_GATE_COMPOSE",
         "-v", "${workspace}:/workspace",
         "-w", "/workspace",
         "golang:1.25"

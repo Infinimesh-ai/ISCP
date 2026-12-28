@@ -875,18 +875,39 @@ type relayDuplexBootstrapSummary struct {
 	Status         string `json:"status"`
 	RelayID        string `json:"relay_id"`
 	DomainID       string `json:"domain_id"`
+	HistoryID      string `json:"history_id,omitempty"`
+	ActivatedAt    string `json:"activated_at,omitempty"`
 	EvidenceFile   string `json:"evidence_file,omitempty"`
 	EvidenceSHA256 string `json:"evidence_sha256,omitempty"`
+	Statement      string `json:"statement"`
 }
+
+// relayDuplexBootstrapFlag is exported, with the value "1", only by
+// scripts/release-gate.sh and scripts/release-gate.ps1, after they started the
+// gate's Compose services and pointed ISCP_DATABASE_URL at that PostgreSQL.
+const relayDuplexBootstrapFlag = "ISCP_RELEASE_GATE_COMPOSE"
+
+const relayDuplexGenesisFile = "dist/relay-duplex-genesis.json"
+
+// relayDuplexGenesisStatement is the basis recorded for a bootstrap performed
+// here. It claims only what the gate and the bootstrap transaction establish.
+const relayDuplexGenesisStatement = "Written by the release gate for the local-lab Compose services it started, before the empty bootstrap of this domain. " +
+	"The gate does not establish that the database was created in this run. " +
+	"The never-served attestation rests on the bootstrap transaction, which fails unless the domain has no writer scope, authority record, message, delivery receipt, admission or legacy admission key; " +
+	"that check cannot see rows removed earlier. This record is evidence only if the domain's authority record in the database carries this file's digest."
 
 // bootstrapRelayDuplex performs the fresh-domain operator action of
 // docs/duplex-maintenance.md for the release gate's own local-lab services.
 // The Relay carries envelopes only on its duplex binding, and a domain serves
-// that binding only after this action. The gate created the services and their
-// database for this run, which is the basis of the never-served attestation;
-// the command refuses every other profile and never touches a domain whose
-// history is not already continuous.
+// that binding only after this action. The command acts only when the release
+// gate says it started the services (relayDuplexBootstrapFlag), refuses every
+// profile but local-lab, and never changes a domain that already has an
+// authority record. What it writes under dist/ says which of the two happened:
+// a bootstrap in this run, or a domain found active from an earlier one.
 func bootstrapRelayDuplex(root *os.Root) error {
+	if os.Getenv(relayDuplexBootstrapFlag) != "1" {
+		return fmt.Errorf("relay-duplex-bootstrap runs only as a step of scripts/release-gate.sh or scripts/release-gate.ps1, on the Compose services that gate started (%s is not set); for any other database use iscp-relay-maintenance bootstrap-empty as described in docs/duplex-maintenance.md", relayDuplexBootstrapFlag)
+	}
 	if profile := config.LoadProfileFromEnv(config.ProfileLocalLab); profile != config.ProfileLocalLab {
 		return fmt.Errorf("relay-duplex-bootstrap serves the local-lab release gate only, not profile %q", profile)
 	}
@@ -909,10 +930,31 @@ func bootstrapRelayDuplex(root *os.Root) error {
 	defer tx.Rollback(context.Background())
 	summary := relayDuplexBootstrapSummary{Type: "iscp.relay_duplex.bootstrap.v1", RelayID: relayID, DomainID: domainID}
 	var state string
-	err = tx.QueryRow(ctx, `SELECT history_state FROM iscp_relay.domain_authority WHERE scope_id=$1 AND domain_id=$2`, relayID, domainID).Scan(&state)
+	var historyID, evidence *string
+	var activatedAt *time.Time
+	err = tx.QueryRow(ctx, `SELECT history_state,history_id,history_evidence_sha256,activated_at FROM iscp_relay.domain_authority WHERE scope_id=$1 AND domain_id=$2`, relayID, domainID).Scan(&state, &historyID, &evidence, &activatedAt)
 	switch {
 	case err == nil && state == "continuous":
+		// Nothing is bootstrapped or attested in this run. Report what the
+		// database records, and name the genesis record only if the one left
+		// under dist/ is the one that activation recorded.
 		summary.Status = "already_active"
+		if historyID != nil {
+			summary.HistoryID = *historyID
+		}
+		if evidence != nil {
+			summary.EvidenceSHA256 = *evidence
+		}
+		if activatedAt != nil {
+			summary.ActivatedAt = activatedAt.UTC().Format(time.RFC3339Nano)
+		}
+		summary.Statement = "The domain was already active for the duplex binding before this run: it was activated earlier, at activated_at, by an earlier gate run or by an operator. This run bootstrapped nothing and attests nothing about the domain's history. evidence_sha256 is the digest recorded at that activation; "
+		if kept, readErr := root.ReadFile(filepath.FromSlash(relayDuplexGenesisFile)); readErr == nil && evidence != nil && crypto.Base64URL(crypto.SHA256(kept)) == *evidence {
+			summary.EvidenceFile = relayDuplexGenesisFile
+			summary.Statement += "the genesis record found under dist/ matches it."
+		} else {
+			summary.Statement += "no genesis record matching it is present under dist/."
+		}
 	case err == nil:
 		return fmt.Errorf("domain %q has %s history; operator maintenance is required", domainID, state)
 	case errors.Is(err, pgx.ErrNoRows):
@@ -922,29 +964,40 @@ func bootstrapRelayDuplex(root *os.Root) error {
 			DomainID:  domainID,
 			HistoryID: crypto.Base64URL(crypto.RandomBytes(32)),
 			CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-			Statement: "local-lab services and database created by the release gate for this run; the domain has served no traffic",
+			Statement: relayDuplexGenesisStatement,
 		}
 		genesis, err := json.MarshalIndent(record, "", "  ")
 		if err != nil {
 			return err
 		}
-		summary.EvidenceFile = "dist/relay-duplex-genesis.json"
-		summary.EvidenceSHA256 = crypto.Base64URL(crypto.SHA256(genesis))
+		digest := crypto.Base64URL(crypto.SHA256(genesis))
 		if err := root.MkdirAll("dist", 0o750); err != nil {
 			return err
 		}
-		if err := root.WriteFile(filepath.FromSlash(summary.EvidenceFile), genesis, 0o600); err != nil {
+		if err := root.WriteFile(filepath.FromSlash(relayDuplexGenesisFile), genesis, 0o600); err != nil {
 			return err
 		}
-		if err := authority.BootstrapEmpty(ctx, tx, relayID, domainID, record.HistoryID, summary.EvidenceSHA256, true); err != nil {
+		committed := false
+		defer func() {
+			// A record whose bootstrap did not commit attests nothing.
+			if !committed {
+				_ = root.Remove(filepath.FromSlash(relayDuplexGenesisFile))
+			}
+		}()
+		if err := authority.BootstrapEmpty(ctx, tx, relayID, domainID, record.HistoryID, digest, true); err != nil {
 			// A database kept from an earlier run can already hold traffic for
-			// the domain; only a newly created one qualifies.
-			return fmt.Errorf("relay duplex bootstrap refused for domain %q: %w (the gate needs a newly created local-lab database)", domainID, err)
+			// the domain; the empty bootstrap is refused then.
+			return fmt.Errorf("relay duplex bootstrap refused for domain %q: %w (the gate needs a local-lab database whose domain is unused; remove the Compose volume kept from an earlier run)", domainID, err)
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
+		committed = true
 		summary.Status = "bootstrapped"
+		summary.HistoryID = record.HistoryID
+		summary.EvidenceFile = relayDuplexGenesisFile
+		summary.EvidenceSHA256 = digest
+		summary.Statement = "This run performed the empty bootstrap of the domain. evidence_file is the genesis record it attested and states the basis of that attestation."
 	default:
 		return err
 	}
