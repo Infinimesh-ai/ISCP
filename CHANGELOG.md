@@ -88,13 +88,21 @@ endpoints gain normative typed responses.
 - New `P0-SEC-021` (duplicate envelope is dropped, session stays ready,
   forgery does not consume a sequence number) and `P1-FEAT-003` (failed
   delivery stays pending until TTL).
-- `P1-SVC-003` follows the Relay's duplex binding. It requires the retired
-  HTTP submission path to answer 410 `transport_upgrade_required` naming
-  `iscp.relay.duplex.v1` at `/v2/relay/duplex`, submits the opaque envelope on
-  an authenticated duplex connection, verifies the signed `accepted` receipt
-  against the Relay's published key, and requires a duplex connection
-  authenticated with revoked access to be refused. The release gate
-  bootstraps its own local-lab domain for the duplex binding
+- `P1-SVC-003` accepts either Relay binding and records in its evidence the
+  one it exercised. It decides by the Relay's answer to
+  `POST /v2/relay/envelopes`. 202 is the REST binding of spec/relay.md: the
+  receipt may carry any of the three statuses a 2xx submission allows, instead
+  of `queued` only. 410 `transport_upgrade_required` naming
+  `iscp.relay.duplex.v1` at `/v2/relay/duplex` is the duplex candidate
+  binding: the case submits the opaque envelope on an authenticated duplex
+  connection, requires the binding's `accepted` frame, verifies the signed
+  `iscp.relay.acceptance.v1` receipt in it against the published signing key
+  the receipt names, and requires a duplex connection authenticated with the
+  revoked access to be closed. That `accepted` frame is the duplex binding's
+  own acceptance, not the delivery receipt status `accepted`. Any other answer
+  fails the case, and so does a 410 that is not followed by a working duplex
+  submission.
+- The release gate bootstraps its own local-lab domain for the duplex binding
   (`scripts/relay-duplex-bootstrap.sh`) before the conformance run.
 
 ## 0.1.0 - 2026-07-04

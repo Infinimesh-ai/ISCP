@@ -14,7 +14,7 @@ MUST and MUST NOT to have executable evidence or an explicit blocking gap.
 | ISCP-SB-006 | Relay MUST NOT hold E2E session keys. | Relay stores opaque envelopes only; relay response leakage tests | Covered |
 | ISCP-SB-007 | Relay MUST NOT decrypt business payloads. | `pkg/server/relay`; conformance `P1-SVC-003` | Covered |
 | ISCP-SB-008 | Relay MUST NOT forge a SecureEnvelope accepted by the receiver. | AEAD envelope authentication and route AAD tests | Covered |
-| ISCP-SB-009 | Access revocation MUST invalidate refresh credentials and block new valid connections. | Relay revoke tests and conformance `P1-SVC-003` | Covered |
+| ISCP-SB-009 | Access revocation MUST invalidate refresh credentials and block new valid connections. | Relay revoke tests (`TestRelayBindRefreshAndRevoke`, `TestDuplexPublicRevocationUsesSharedAuthority`); conformance `P1-SVC-003`: the refresh credential is refused after revocation on either binding, and a new duplex connection with the revoked access is refused on the duplex binding | Covered |
 | ISCP-SB-010 | Relay MUST enforce message size, queue TTL, deadline, rate limit, quota, and backpressure policies. | `pkg/server/queue`; relay metadata validation; rate limiter; conformance `P1-FEAT-002` | Covered |
 | ISCP-SB-011 | Trust Grants MUST be signed by the Trust Root. | `pkg/iscp/trust.SignGrant`; trust service tests | Covered |
 | ISCP-SB-012 | Trust Grants MUST validate audience, confirmation key, permission, expiry, relay constraint, and revocation state. | `pkg/iscp/trust/trust_test.go`; conformance `P0-SEC-004` through `P0-SEC-009` | Covered |
