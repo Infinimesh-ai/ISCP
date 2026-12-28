@@ -279,6 +279,7 @@ write_summary() {
 }
 
 run_compose_gate || true
+if [[ "${failed}" -eq 0 ]]; then run_gate "relay-duplex-bootstrap" "./scripts/relay-duplex-bootstrap.sh" ./scripts/relay-duplex-bootstrap.sh || true; fi
 if [[ "${failed}" -eq 0 ]]; then run_gate "postgres-check" "./scripts/postgres-check.sh" ./scripts/postgres-check.sh || true; fi
 if [[ "${failed}" -eq 0 ]]; then run_gate "test" "./scripts/test.sh" ./scripts/test.sh || true; fi
 if [[ "${failed}" -eq 0 ]]; then run_gate "conformance" "./scripts/conformance.sh" ./scripts/conformance.sh || true; fi

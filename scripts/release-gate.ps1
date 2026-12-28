@@ -194,6 +194,7 @@ function Start-ComposeServices {
 
 $gates = @(
     @{ name = "compose-services"; command = "docker compose"; args = @("up", "--build", "--detach", "postgres", "relay", "trust-root") },
+    @{ name = "relay-duplex-bootstrap"; command = "./scripts/relay-duplex-bootstrap.ps1"; args = @() },
     @{ name = "postgres-check"; command = "./scripts/postgres-check.ps1"; args = @() },
     @{ name = "test"; command = "./scripts/test.ps1"; args = @() },
     @{ name = "conformance"; command = "./scripts/conformance.ps1"; args = @() },
