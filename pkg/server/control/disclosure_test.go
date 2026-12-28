@@ -84,7 +84,7 @@ func controlRequest(t *testing.T, h *Handler, device identity.Device) wire.Reque
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := wire.Request{Type: "iscp.operation.request.v2", Protocol: wire.Protocol, Action: "recover", AttemptID: wire.RandomID(), Key: wire.Key{DomainID: device.Identity.DomainID, DeviceID: device.Identity.DeviceID, Namespace: in.Namespace, OperationID: in.OperationID}, SemanticDigest: digest, Intent: &in, Delivery: &delivery}
+	r := wire.Request{Type: "iscp.operation.request.v2", Protocol: wire.Protocol, Action: "recover", AttemptID: "attempt-" + wire.RandomID(), Key: wire.Key{DomainID: device.Identity.DomainID, DeviceID: device.Identity.DeviceID, Namespace: in.Namespace, OperationID: in.OperationID}, SemanticDigest: digest, Intent: &in, Delivery: &delivery}
 	if err = wire.Authenticate(&r, challenge, device, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
