@@ -113,7 +113,9 @@ func Decode(raw []byte) (Frame, error) {
 	return f, e
 }
 func Encode(f Frame) ([]byte, error) {
-	b, e := json.Marshal(f)
+	// The authenticate and reauthenticate frames carry the access token to the
+	// Relay by protocol, and this is the encoder for that connection.
+	b, e := json.Marshal(f) // #nosec G117 -- access_token is a field of the frozen duplex frame, encoded for the wire
 	if e != nil {
 		return nil, e
 	}

@@ -71,7 +71,7 @@ func enrollNode(ctx context.Context, input io.Reader, output io.Writer, director
 	}
 	bind := enrollmentLocalBinding{iscpnodeissuer.Digest(credential), installation, backend, keyringService}
 	bindPath := filepath.Join(directory, "enrollment.binding.json")
-	if raw, e := os.ReadFile(bindPath); e == nil {
+	if raw, e := os.ReadFile(bindPath); e == nil { // #nosec G304 -- fixed file name inside the enrollment directory checked above to be owner-only and not a symlink
 		var old enrollmentLocalBinding
 		if iscpnodeissuer.StrictDecode(raw, &old) != nil || old != bind {
 			return errors.New("pending enrollment belongs to another credential, installation or native key store")

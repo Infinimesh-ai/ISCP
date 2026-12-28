@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	CredentialPrefix   = "sparkclaw-iscp-connect-v1."
-	CredentialType     = "sparkclaw.iscp.connection.v1"
+	CredentialPrefix   = "sparkclaw-iscp-connect-v1."   // #nosec G101 -- public format prefix of an enrollment credential, not a credential
+	CredentialType     = "sparkclaw.iscp.connection.v1" // #nosec G101 -- public object type identifier, not a credential
 	ExchangePath       = "/api/sparkclaw/iscp-control/v1/exchange"
 	Permission         = "sparkclaw.workbench.v1"
 	MaxCredentialBytes = 48 << 10

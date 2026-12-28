@@ -450,7 +450,7 @@ func (s *Server) refreshAccess(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(raw)
+		_, _ = w.Write(raw) // #nosec G705 -- JSON produced by the configured managed adapter, served as application/json; never rendered as markup
 		return
 	}
 	if r.Method != http.MethodPost {

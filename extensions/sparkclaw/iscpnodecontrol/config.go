@@ -47,7 +47,7 @@ func ReadPrivateBytes(path string) ([]byte, error) {
 	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Size() > 4<<20 {
 		return nil, n.ErrInvalid
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(path) // #nosec G304 -- absolute operator-configured path, just checked to be a bounded private regular file
 }
 func LoadSigner(identityPath, keyPath string) (identity.Device, error) {
 	var id identity.DeviceIdentity

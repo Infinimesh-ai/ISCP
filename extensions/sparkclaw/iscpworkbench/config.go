@@ -375,7 +375,7 @@ func readJSONFile(path string, value any, private bool) error {
 	if !info.Mode().IsRegular() || info.Size() > 512<<10 || (private && info.Mode().Perm()&0o077 != 0) {
 		return errors.New("configuration file must be a bounded regular file with private permissions")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- path from the operator workbench configuration, just checked to be a bounded regular file
 	if err != nil {
 		return errors.New("read configuration file")
 	}
