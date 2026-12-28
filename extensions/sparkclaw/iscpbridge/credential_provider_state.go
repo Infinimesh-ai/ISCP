@@ -482,6 +482,10 @@ func (p *managedCredentialProvider) Subscribe(ctx context.Context, binding Crede
 // the owner's control journal. Canceling it is therefore not enough; an owner
 // that has closed the provider must be able to rely on nothing of it running.
 // The wait is bounded by what the callbacks themselves allow after cancellation.
+//
+// Because Close waits for the flight, it must not be called from inside the
+// recovery or installation callback, which run on the flight, nor while
+// holding a lock that either callback needs to return. Both would deadlock.
 func (p *managedCredentialProvider) Close() error {
 	// Cancellation precedes the mutex, so a flight blocked on a file lock or in
 	// a callback can release itself.
