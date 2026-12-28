@@ -905,61 +905,132 @@ func caseRelayServiceWorkflow(ctx context.Context, opts Options) (map[string]str
 	if err != nil {
 		return nil, err
 	}
-	// HTTP submission is retired: envelopes travel on the device's one
-	// authenticated duplex connection, and the old path names that binding.
-	if err := checkRetiredRelaySubmission(ctx, endpoint+"/v2/relay/envelopes", bound.Access.Token, env); err != nil {
-		return nil, err
-	}
-	signer, err := relaySignerPin(ctx, endpoint)
+	// The Relay's answer to the REST submission decides which binding the case
+	// exercises. 202 is the REST binding of spec/relay.md. 410 naming the
+	// duplex candidate binding moves the case to that binding, where the Relay
+	// must then take the envelope: a 410 alone passes nothing.
+	posted, err := postRelayEnvelope(ctx, endpoint+"/v2/relay/envelopes", bound.Access.Token, env)
 	if err != nil {
 		return nil, err
 	}
-	peer, ready, err := openRelayDuplex(ctx, endpoint, dev, refreshed.Access.Token)
+	evidence := map[string]string{"device_id": dev.Identity.DeviceID}
+	switch posted.status {
+	case http.StatusAccepted:
+		evidence["binding"] = "rest"
+		evidence["http_submission"] = "202"
+		err = relayRESTBinding(ctx, endpoint, dev, refreshed.Access.Token, refreshed.Refresh.Token, posted.body, evidence)
+	case http.StatusGone:
+		if err = checkDuplexUpgradeRefusal(posted.body); err != nil {
+			return nil, err
+		}
+		evidence["binding"] = "duplex"
+		evidence["http_submission"] = "410 transport_upgrade_required"
+		err = relayDuplexBinding(ctx, endpoint, dev, refreshed.Access.Token, refreshed.Refresh.Token, env, evidence)
+	default:
+		err = fmt.Errorf("POST %s returned %d, want 202 (REST binding) or 410 naming the duplex binding: %s", endpoint+"/v2/relay/envelopes", posted.status, strings.TrimSpace(string(posted.body[:min(len(posted.body), 4096)])))
+	}
 	if err != nil {
 		return nil, err
+	}
+	return evidence, nil
+}
+
+// relayRESTBinding checks a Relay that took the envelope on the REST
+// submission path: the delivery receipt it returned, then revocation.
+func relayRESTBinding(ctx context.Context, endpoint string, dev identity.Device, access, refresh string, receiptBody []byte, evidence map[string]string) error {
+	var receipt map[string]any
+	if err := json.Unmarshal(receiptBody, &receipt); err != nil {
+		return fmt.Errorf("relay submission receipt is not a JSON object: %w", err)
+	}
+	// A 2xx submission receipt reports relay handling only and is one of the
+	// three non-terminal statuses (spec/relay.md, Delivery Receipts).
+	status, _ := receipt["status"].(string)
+	switch status {
+	case "accepted", "queued", "delivered_to_connection":
+	default:
+		return fmt.Errorf("relay submission receipt status %q is not allowed in a 2xx response", status)
+	}
+	receiptBytes, _ := json.Marshal(receipt)
+	for _, text := range []string{string(receiptBytes), string(receiptBody)} {
+		if strings.Contains(text, "service payload") || strings.Contains(text, "session_key") {
+			return fmt.Errorf("relay receipt leaked plaintext or key material")
+		}
+	}
+	if err := postServiceJSONWithBearer(ctx, endpoint+"/v2/relay/devices/revoke-access", access, map[string]string{"device_id": dev.Identity.DeviceID}, nil, http.StatusOK); err != nil {
+		return err
+	}
+	if err := postServiceJSON(ctx, endpoint+"/v2/relay/devices/refresh-access", map[string]string{"refresh": refresh}, nil, http.StatusUnauthorized); err != nil {
+		return err
+	}
+	evidence["receipt_status"] = status
+	evidence["revocation"] = "enforced"
+	return nil
+}
+
+// relayDuplexBinding checks a Relay that named the duplex candidate binding:
+// an authenticated duplex connection must take the envelope and answer with a
+// verifiable acceptance receipt, and revocation must refuse a new connection.
+func relayDuplexBinding(ctx context.Context, endpoint string, dev identity.Device, access, refresh string, env envelope.SecureEnvelope, evidence map[string]string) error {
+	keys, err := relaySigningKeys(ctx, endpoint)
+	if err != nil {
+		return err
+	}
+	peer, ready, err := openRelayDuplex(ctx, endpoint, dev, access)
+	if err != nil {
+		return err
 	}
 	defer peer.close()
 	if ready.Kind != "ready" || ready.DeviceID != dev.Identity.DeviceID {
-		return nil, fmt.Errorf("relay duplex answered authentication with %q %q, want ready", ready.Kind, ready.Code)
+		return fmt.Errorf("relay duplex answered authentication with %q %q, want ready", ready.Kind, ready.Code)
 	}
-	sub, answer, err := peer.submit(ready, env, env.MessageID, time.Duration(env.Route.TTLSeconds)*time.Second)
+	sub, answer, err := peer.submit(ready, env, env.MessageID, env.Route.TTLSeconds)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	// An admitted submission reports relay handling only (spec/relay.md,
-	// Delivery Receipts). The duplex binding answers it with "accepted", the
-	// first of the three non-terminal statuses, and the Relay's signed receipt.
-	status := answer.Kind
-	if status != "accepted" {
-		return nil, fmt.Errorf("relay answered the duplex submission with %q %q %q, want accepted", answer.Kind, answer.Code, answer.Reason)
+	// The duplex binding answers an admitted submission with an "accepted"
+	// frame that carries a signed iscp.relay.acceptance.v1 receipt for this
+	// exact submission. That frame is the binding's own acceptance, not the
+	// delivery receipt status "accepted" of spec/relay.md, which says nothing
+	// about persistence.
+	if answer.Kind != "accepted" {
+		return fmt.Errorf("relay answered the duplex submission with %q %q %q, want accepted", answer.Kind, answer.Code, answer.Reason)
 	}
 	if answer.Receipt == nil {
-		return nil, fmt.Errorf("relay admitted the submission without a signed receipt")
+		return fmt.Errorf("relay admitted the submission without a signed acceptance receipt")
+	}
+	signer, err := relaySignerForReceipt(keys, answer.Receipt.Signature.KID)
+	if err != nil {
+		return err
 	}
 	if err := duplex.VerifyReceipt(*answer.Receipt, signer, sub, peer.challenge.RelayID, dev.Identity.DomainID, dev.Identity.DeviceID, env.RecipientDeviceID); err != nil {
-		return nil, err
+		return err
 	}
 	if answerText := string(peer.received); strings.Contains(answerText, "service payload") || strings.Contains(answerText, "session_key") {
-		return nil, fmt.Errorf("relay receipt leaked plaintext or key material")
+		return fmt.Errorf("relay acceptance leaked plaintext or key material")
 	}
 	peer.close()
-	if err := postServiceJSONWithBearer(ctx, endpoint+"/v2/relay/devices/revoke-access", refreshed.Access.Token, map[string]string{"device_id": dev.Identity.DeviceID}, nil, http.StatusOK); err != nil {
-		return nil, err
+	if err := postServiceJSONWithBearer(ctx, endpoint+"/v2/relay/devices/revoke-access", access, map[string]string{"device_id": dev.Identity.DeviceID}, nil, http.StatusOK); err != nil {
+		return err
 	}
-	if err := postServiceJSON(ctx, endpoint+"/v2/relay/devices/refresh-access", map[string]string{"refresh": refreshed.Refresh.Token}, nil, http.StatusUnauthorized); err != nil {
-		return nil, err
+	if err := postServiceJSON(ctx, endpoint+"/v2/relay/devices/refresh-access", map[string]string{"refresh": refresh}, nil, http.StatusUnauthorized); err != nil {
+		return err
 	}
 	// Revocation blocks new connections: the revoked access no longer
-	// authenticates a duplex connection.
-	revoked, refusal, err := openRelayDuplex(ctx, endpoint, dev, refreshed.Access.Token)
+	// authenticates a duplex connection. The binding lets the Relay close it
+	// as a failed authentication or as revoked.
+	revoked, refusal, err := openRelayDuplex(ctx, endpoint, dev, access)
 	if err != nil {
-		return nil, fmt.Errorf("relay did not answer authentication with revoked access: %w", err)
+		return fmt.Errorf("relay did not answer authentication with revoked access: %w", err)
 	}
 	revoked.close()
-	if refusal.Kind != "closing" || refusal.Code != "authentication_failed" {
-		return nil, fmt.Errorf("relay answered revoked access with %q %q, want closing authentication_failed", refusal.Kind, refusal.Code)
+	if refusal.Kind != "closing" || (refusal.Code != "authentication_failed" && refusal.Code != "revoked") {
+		return fmt.Errorf("relay answered revoked access with %q %q, want closing with authentication_failed or revoked", refusal.Kind, refusal.Code)
 	}
-	return map[string]string{"device_id": dev.Identity.DeviceID, "retired_http_submission": "transport_upgrade_required", "receipt_status": status, "revocation": "enforced", "revoked_duplex_access": refusal.Code}, nil
+	evidence["duplex_answer"] = answer.Kind
+	evidence["acceptance_receipt"] = answer.Receipt.Type + " verified"
+	evidence["revocation"] = "enforced"
+	evidence["revoked_duplex_access"] = refusal.Code
+	return nil
 }
 
 func caseTrustServiceWorkflow(ctx context.Context, opts Options) (map[string]string, error) {

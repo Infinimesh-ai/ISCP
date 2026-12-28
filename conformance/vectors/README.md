@@ -16,8 +16,12 @@ The conformance runner lives in the Go package under `conformance/`.
   failed delivery that stays pending until its TTL.
 - `service_interop`: Relay and Trust Root health/version checks plus Relay
   bind/refresh/revoke/envelope receipt and Trust submit/authorize/verify/revoke
-  workflows. The submission receipt may be `accepted`, `queued` or
-  `delivered_to_connection`.
+  workflows. The Relay workflow accepts either binding and records in its
+  evidence the one it exercised. On the REST binding of spec/relay.md the
+  submission receipt may be `accepted`, `queued` or `delivered_to_connection`.
+  On the duplex candidate binding the Relay answers the submission with an
+  `accepted` frame carrying a signed `iscp.relay.acceptance.v1` receipt, which
+  is not the delivery receipt status `accepted`.
 - `cli_workflow`: local CLI E2E demo plus descriptor, proof, session, envelope,
   and provisioning commands with plaintext output redaction.
 
