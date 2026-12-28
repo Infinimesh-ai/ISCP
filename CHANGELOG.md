@@ -5,9 +5,49 @@ All notable changes to ISCP are tracked here.
 ## 0.2.0 - Unreleased
 
 Protocol revision codifying the contracts proven by downstream production
-deployments (issues #4–#11). Wire-compatible with 0.1.0 for the relay data
-plane; the pairing ticket gains a new object version and the trust read
-endpoints gain normative typed responses.
+deployments (issues #4–#11). The protocol's normative Relay binding, REST
+submission and WebSocket receive as written in spec/relay.md, is unchanged
+from 0.1.0. The Relay server in this repository no longer serves that
+binding; see Compatibility. The pairing ticket gains a new object version and
+the trust read endpoints gain normative typed responses.
+
+### Compatibility
+
+- The Relay server in this repository (`pkg/server/relay`, run by `relayd` and
+  `iscp-public-relay`) carries envelopes only on the duplex candidate binding,
+  `iscp.relay.duplex.v1` at `/v2/relay/duplex`. It answers 410
+  `transport_upgrade_required` on `POST /v2/relay/envelopes` and
+  `GET /v2/relay/connect`, so a 0.1.0 client cannot submit or receive
+  envelopes through it. spec/relay.md carries a status note. `iscp envelope
+  send` in `tools/iscp-cli` still posts to the REST endpoint and fails against
+  this Relay with that 410.
+- The duplex binding needs PostgreSQL. `relayd` with `ISCP_DATABASE_URL` unset
+  (in-memory mode, the Helm chart's default) answers 503 on the duplex path
+  and carries no envelope. With PostgreSQL, a fresh domain carries envelopes
+  only after an operator runs `iscp-relay-maintenance bootstrap-empty` for it
+  (docs/duplex-maintenance.md); until then the duplex path answers 503.
+- PostgreSQL migrations 0002 to 0007 are new. `relayd`, `trustd` and
+  `iscp-public-relay` apply them at start when `ISCP_DATABASE_URL` is set.
+  They add the duplex authority, admission and control tables and
+  writer-fence triggers: once a domain has a writer scope, the database
+  refuses writes to its messages, delivery receipts and admissions from
+  anything but that scope's current writer. 0007 drops a column. The
+  documentation states that no earlier release is qualified as a rollback
+  binary against this schema (docs/duplex-maintenance.md,
+  docs/relay-retention.md).
+- `pkg/iscp/canonical` is stricter: `ParseStrict`, and with it `Marshal` and
+  `SignatureInput`, now reject input that is not valid UTF-8, a lone or
+  mispaired UTF-16 surrogate escape, and any content after the JSON value.
+  0.1.0 accepted the first two, canonicalizing the offending bytes or escape
+  as U+FFFD, and accepted a stray closing `}` or `]` after the value. A
+  signed object with such bytes no longer verifies; an implementation in
+  another language has to reject the same input to agree.
+- The `go` directive moves from 1.25.0 to 1.25.5, and
+  `github.com/zalando/go-keyring` is a new requirement of the module.
+- New packages are candidates, not a stable API or protocol release:
+  `pkg/iscp/duplex`, `pkg/iscp/relay`, `pkg/iscp/control`,
+  `pkg/iscp/appstream`, `pkg/server/authority`, `pkg/server/control`,
+  `pkg/server/relay` and everything under `extensions/sparkclaw/`.
 
 ### Spec
 

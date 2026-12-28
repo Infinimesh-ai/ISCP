@@ -30,6 +30,11 @@ SparkClaw `cf9b81dec39b8872efc43650080bb8facaa58511` 的传输实现。来源是
 
 ## 当前行为
 
+本节描述的是导入时的代码。此后本仓库的 Relay 已把数据面改为全双工候选绑定：
+不再提供 `POST /v2/relay/envelopes` 和 `GET /v2/relay/connect`，这两个路径返回
+410。见 [spec/relay.md](../../spec/relay.md) 中的状态说明和
+[duplex maintenance](../../docs/duplex-maintenance.md)。
+
 信封仍通过 HTTP `POST /v2/relay/envelopes` 提交；设备完成原有 challenge/READY
 交换后，通过 `GET /v2/relay/connect` 持续接收。固定 55 秒接收窗口已经取消，空闲
 心跳不阻塞队列数据。导入的测试覆盖连接替换、撤销、关闭及写失败。接收连接与应用
