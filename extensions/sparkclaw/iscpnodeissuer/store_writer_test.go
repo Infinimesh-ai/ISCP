@@ -1,29 +1,21 @@
 package iscpnodeissuer
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
+	"github.com/Infinimesh-ai/ISCP/internal/baselinetest"
 	c "github.com/Infinimesh-ai/ISCP/pkg/iscp/crypto"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 )
-
-// baselineIssuerRevision is the commit that imported the SparkClaw baseline
-// (docs/sparkclaw-baseline.md): the issuer as it was before the aggregate
-// writer fence. The full object name is content-addressed, so an executable
-// built from it runs the historical implementation on any platform.
-const baselineIssuerRevision = "10fe37b3bd02a56b4f9d6cb8dc0333d7eec5356a"
 
 // baselineIssuerTestDigest pins the one prebuilt executable that
 // SC_ISCP_NODE_OLD_TEST_BINARY may name instead of building from source.
@@ -32,7 +24,9 @@ const baselineIssuerTestDigest = "53a7947e6c305cd876c426ca88ed6a07364501a812b484
 // baselineIssuerTestBinary returns the pre-fence issuer test executable. The
 // pinned prebuilt artifact was never part of this repository, so unless
 // SC_ISCP_NODE_OLD_TEST_BINARY names it the executable is built from the
-// baseline revision in this repository's own history.
+// baseline revision in this repository's own history: the commit that
+// imported the SparkClaw baseline, with the issuer as it was before the
+// aggregate writer fence.
 func baselineIssuerTestBinary(t *testing.T) string {
 	t.Helper()
 	if binary := os.Getenv("SC_ISCP_NODE_OLD_TEST_BINARY"); binary != "" {
@@ -47,15 +41,10 @@ func baselineIssuerTestBinary(t *testing.T) string {
 		return binary
 	}
 	dir := t.TempDir()
-	archive := filepath.Join(dir, "baseline.tar")
-	// The package directory is three levels below the repository root.
-	export := exec.Command("git", "-C", filepath.Join("..", "..", ".."), "archive", "--format=tar", "--output="+archive, baselineIssuerRevision)
-	if output, err := export.CombinedOutput(); err != nil {
-		t.Fatalf("baseline source %s required for this test (fetch the full history, or set SC_ISCP_NODE_OLD_TEST_BINARY): %v %s", baselineIssuerRevision, err, output)
-	}
 	source := filepath.Join(dir, "source")
-	if err := extractBaselineSource(archive, source); err != nil {
-		t.Fatal("baseline source could not be unpacked:", err)
+	// The package directory is three levels below the repository root.
+	if err := baselinetest.Extract(filepath.Join("..", "..", ".."), source); err != nil {
+		t.Fatalf("baseline source %s required for this test (fetch the full history, or set SC_ISCP_NODE_OLD_TEST_BINARY): %v", baselinetest.Revision, err)
 	}
 	binary := filepath.Join(dir, "baseline-iscp-nodeissuer.test")
 	build := exec.Command("go", "test", "-c", "-o", binary, "./extensions/sparkclaw/iscpnodeissuer")
@@ -65,51 +54,6 @@ func baselineIssuerTestBinary(t *testing.T) string {
 		t.Fatalf("baseline executable could not be built: %v %s", err, output)
 	}
 	return binary
-}
-
-func extractBaselineSource(archive, target string) error {
-	file, err := os.Open(archive)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	reader := tar.NewReader(file)
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if header.Typeflag != tar.TypeDir && header.Typeflag != tar.TypeReg {
-			continue // the pax global header; the baseline tree has no links
-		}
-		if !filepath.IsLocal(header.Name) {
-			return fmt.Errorf("unexpected archive path %q", header.Name)
-		}
-		path := filepath.Join(target, header.Name)
-		if header.Typeflag == tar.TypeDir {
-			if err = os.MkdirAll(path, 0o755); err != nil {
-				return err
-			}
-			continue
-		}
-		if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(out, reader)
-		if closeErr := out.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return err
-		}
-	}
 }
 
 func TestControlIssuerOldExecutableAndStaleEpochCannotOverwrite(t *testing.T) {
@@ -157,8 +101,9 @@ func TestControlIssuerOldExecutableAndStaleEpochCannotOverwrite(t *testing.T) {
 		command.Env = append(os.Environ(), "SC_ISCP_NODE_TEST_DSN="+isolatedDSN)
 		return command.CombinedOutput()
 	}
-	// Prove the exact historical executable and database pass before enabling
-	// the fence; a crypto key mismatch must not stand in for a writer rejection.
+	// Prove the old executable (built from the baseline commit, or the pinned
+	// artifact) and this database pass before enabling the fence; a crypto key
+	// mismatch must not stand in for a writer rejection.
 	if output, err := runBaseline(); err != nil || !bytes.Contains(output, []byte("PASS")) {
 		t.Fatalf("unfenced old executable control failed: %v %s", err, output)
 	}

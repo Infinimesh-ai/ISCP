@@ -37,8 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The issuer writer-fence test builds the pre-fence executable from
-          # its recorded baseline commit, which a shallow clone does not have.
+          # The issuer and Relay writer-fence tests build the pre-fence
+          # executables from the recorded baseline commit, which a shallow
+          # clone does not have.
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:

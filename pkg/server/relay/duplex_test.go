@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Infinimesh-ai/ISCP/extensions/sparkclaw/iscpbridge"
+	"github.com/Infinimesh-ai/ISCP/internal/baselinetest"
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/config"
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/crypto"
 	"github.com/Infinimesh-ai/ISCP/pkg/iscp/duplex"
@@ -22,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -598,20 +600,55 @@ func TestDuplexPostgresClientCallbackMayWaitForReceipt(t *testing.T) {
 	}
 }
 
-func assertOldBinaryCannotOverwrite(t *testing.T, pool *pgxpool.Pool, id identity.Device, token string, original duplex.Frame) {
+// baselineRelayDigest pins the one prebuilt executable that SC_RELAY_OLD_BINARY
+// may name instead of building from source.
+const baselineRelayDigest = "f47c8ae71a072dd10f1129d3f69f2c1067b3b45d20840604f839388131294899"
+
+// baselineRelayBinary returns the Relay executable as it was before the duplex
+// writer fence. The pinned prebuilt artifact was never part of this
+// repository, so unless SC_RELAY_OLD_BINARY names it the executable is built
+// from the baseline revision in this repository's own history.
+func baselineRelayBinary(t *testing.T) string {
 	t.Helper()
-	binary := os.Getenv("SC_RELAY_OLD_BINARY")
-	if binary == "" {
-		binary = "/Users/dev/.cache/sparkclaw-iscp-parallel-20261019/baseline-iscp-public-relay"
+	if binary := os.Getenv("SC_RELAY_OLD_BINARY"); binary != "" {
+		raw, e := os.ReadFile(binary)
+		if e != nil {
+			t.Fatal("baseline executable required for this test:", e)
+		}
+		hash := sha256.Sum256(raw)
+		if hex.EncodeToString(hash[:]) != baselineRelayDigest {
+			t.Fatal("unexpected baseline binary digest")
+		}
+		return binary
 	}
-	raw, e := os.ReadFile(binary)
-	if e != nil {
-		t.Skip("real baseline binary unavailable; set SC_RELAY_OLD_BINARY")
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source")
+	// The package directory is three levels below the repository root.
+	if e := baselinetest.Extract(filepath.Join("..", "..", ".."), source); e != nil {
+		t.Fatalf("baseline source %s required for this test (fetch the full history, or set SC_RELAY_OLD_BINARY): %v", baselinetest.Revision, e)
 	}
-	hash := sha256.Sum256(raw)
-	if hex.EncodeToString(hash[:]) != "f47c8ae71a072dd10f1129d3f69f2c1067b3b45d20840604f839388131294899" {
-		t.Fatal("unexpected baseline binary digest")
+	binary := filepath.Join(dir, "baseline-iscp-public-relay")
+	build := exec.Command("go", "build", "-o", binary, "./cmd/iscp-public-relay")
+	build.Dir = source
+	build.Env = append(os.Environ(), "GOWORK=off")
+	if output, e := build.CombinedOutput(); e != nil {
+		t.Fatalf("baseline executable could not be built: %v %s", e, output)
 	}
+	return binary
+}
+
+// startBaselineRelay runs the old executable as relay-a of domain-a on the
+// database the pool is connected to. It returns the executable's address once
+// it answers, and the function that stops it.
+func startBaselineRelay(t *testing.T, binary string, pool *pgxpool.Pool) (string, func()) {
+	t.Helper()
+	// receiveDatabase opened the pool on a database of its own, but the pool's
+	// connection string still names the one in SC_RELAY_TEST_DSN.
+	database, e := url.Parse(pool.Config().ConnString())
+	if e != nil || (database.Scheme != "postgres" && database.Scheme != "postgresql") {
+		t.Fatal("test DSN must be a PostgreSQL URL")
+	}
+	database.Path = "/" + pool.Config().ConnConfig.Database
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
@@ -619,24 +656,88 @@ func assertOldBinaryCannotOverwrite(t *testing.T, pool *pgxpool.Pool, id identit
 	addr := listener.Addr().String()
 	listener.Close()
 	cmd := exec.Command(binary)
-	cmd.Env = append(os.Environ(), "ISCP_DATABASE_URL="+pool.Config().ConnString(), "ISCP_RELAY_ADDR="+addr, "ISCP_DOMAIN_ID=domain-a", "ISCP_RELAY_ID=relay-a", "ISCP_RELAY_BASE_URL=http://"+addr, "ISCP_RELAY_WS_URL=ws://"+addr+"/v2/relay/connect", "ISCP_ALLOWED_ORIGINS=http://"+addr, "ISCP_SIGNER_FILE=", "ISCP_NODE_AUTHORITY_FILE=", "ISCP_ADMIN_TOKEN=admin-test-token")
+	cmd.Env = append(os.Environ(), "ISCP_DATABASE_URL="+database.String(), "ISCP_RELAY_ADDR="+addr, "ISCP_DOMAIN_ID=domain-a", "ISCP_RELAY_ID=relay-a", "ISCP_RELAY_BASE_URL=http://"+addr, "ISCP_RELAY_WS_URL=ws://"+addr+"/v2/relay/connect", "ISCP_ALLOWED_ORIGINS=http://"+addr, "ISCP_SIGNER_FILE=", "ISCP_NODE_AUTHORITY_FILE=", "ISCP_ADMIN_TOKEN=admin-test-token")
 	if e = cmd.Start(); e != nil {
 		t.Fatal(e)
 	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	stop := func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
 	client := &http.Client{Timeout: time.Second}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		res, err := client.Get("http://" + addr + "/.well-known/iscp/relay")
 		if err == nil {
 			res.Body.Close()
-			break
+			return addr, stop
 		}
 		if time.Now().After(deadline) {
+			stop()
 			t.Fatal("old binary did not start")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// postToBaselineRelay submits an envelope on the old executable's REST path
+// with the access credential and its proof of possession, and returns the
+// status of the answer.
+func postToBaselineRelay(t *testing.T, addr string, id identity.Device, token string, envelope []byte) int {
+	t.Helper()
+	request, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/v2/relay/envelopes", bytes.NewReader(envelope))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set(accessProofHeader, accessProofHeaderValue(t, crypto.NewProvider(), id, token, http.MethodPost, "/v2/relay/envelopes", randomToken()))
+	response, e := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+	if e != nil {
+		t.Fatal(e)
+	}
+	response.Body.Close()
+	return response.StatusCode
+}
+
+// assertOldBinaryCannotOverwrite runs the Relay executable from before the
+// writer fence against the fenced database of the test and requires the
+// database to refuse its write of an already admitted message.
+func assertOldBinaryCannotOverwrite(t *testing.T, pool *pgxpool.Pool, id identity.Device, token string, original duplex.Frame) {
+	t.Helper()
+	binary := baselineRelayBinary(t)
+	// Control. On a database with the same schema and no active authority the
+	// old executable binds a device and admits its envelope, so the refusal
+	// below is the fence and not a credential or schema mismatch.
+	unfenced, stopUnfenced := startBaselineRelay(t, binary, receiveDatabase(t))
+	defer stopUnfenced()
+	p := crypto.NewProvider()
+	sender, e := identity.NewDevice(p, "domain-a", "control-sender", time.Now())
+	if e != nil {
+		t.Fatal(e)
+	}
+	bindProof, e := sender.CreateProof(p, "relay-a", "challenge-"+randomToken(), "nonce-"+randomToken(), time.Now().UTC())
+	if e != nil {
+		t.Fatal(e)
+	}
+	bindBody, _ := json.Marshal(bindSelfRequest{Identity: sender.Identity, Proof: bindProof})
+	bind, _ := http.NewRequest(http.MethodPost, "http://"+unfenced+"/v2/relay/devices/bind-self", bytes.NewReader(bindBody))
+	bind.Header.Set("Content-Type", "application/json")
+	bind.Header.Set("X-ISCP-Admin-Token", "admin-test-token")
+	bound, e := (&http.Client{Timeout: 5 * time.Second}).Do(bind)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var issued struct {
+		Access credential `json:"access"`
+	}
+	e = json.NewDecoder(bound.Body).Decode(&issued)
+	bound.Body.Close()
+	if bound.StatusCode != http.StatusOK || e != nil || issued.Access.Token == "" {
+		t.Fatal("old executable did not bind the control device", bound.StatusCode, e)
+	}
+	controlEnvelope, _ := json.Marshal(secureEnvelopeFixture(t, p, time.Now().UTC(), sender))
+	if status := postToBaselineRelay(t, unfenced, sender, issued.Access.Token, controlEnvelope); status != http.StatusAccepted {
+		t.Fatal("old executable did not admit an envelope on the unfenced control database", status)
+	}
+
+	stopUnfenced()
+	addr, stop := startBaselineRelay(t, binary, pool)
+	defer stop()
 	var before []byte
 	if e = pool.QueryRow(context.Background(), `SELECT envelope_raw FROM iscp_relay.messages WHERE domain_id='domain-a' AND message_id=$1`, original.MessageID).Scan(&before); e != nil {
 		t.Fatal(e)
@@ -645,17 +746,10 @@ func assertOldBinaryCannotOverwrite(t *testing.T, pool *pgxpool.Pool, id identit
 	_ = json.Unmarshal(original.Envelope, &env)
 	env["ciphertext"] = crypto.Base64URL(crypto.RandomBytes(64))
 	changed, _ := json.Marshal(env)
-	request, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/v2/relay/envelopes", bytes.NewReader(changed))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set(accessProofHeader, accessProofHeaderValue(t, crypto.NewProvider(), id, token, http.MethodPost, "/v2/relay/envelopes", randomToken()))
-	response, e := client.Do(request)
-	if e != nil {
-		t.Fatal(e)
-	}
-	response.Body.Close()
-	if response.StatusCode == http.StatusAccepted {
-		t.Fatal("old executable admitted overwrite")
+	// The old executable authenticates the request and fails at its write.
+	// 401 or 403 would mean it never reached the database.
+	if status := postToBaselineRelay(t, addr, id, token, changed); status != http.StatusInternalServerError {
+		t.Fatal("old executable answered the overwrite with", status, "want 500 from the refused write")
 	}
 	var after []byte
 	if e = pool.QueryRow(context.Background(), `SELECT envelope_raw FROM iscp_relay.messages WHERE domain_id='domain-a' AND message_id=$1`, original.MessageID).Scan(&after); e != nil {
