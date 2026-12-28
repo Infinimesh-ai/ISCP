@@ -370,6 +370,7 @@ func TestPostgresEncryptedRestartAndConcurrentConsumption(t *testing.T) {
 	if dsn == "" {
 		t.Skip("dedicated PostgreSQL integration DB required")
 	}
+	dsn = isolatedDatabase(t, dsn)
 	key := c.RandomBytes(32)
 	store, e := NewPostgresStore(context.Background(), dsn, key)
 	if e != nil {
