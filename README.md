@@ -11,9 +11,13 @@ This fork includes the [SparkClaw transport and authorization baseline](docs/spa
 from `cf9b81de`: continuous Relay receive, application streams, node/local issuers,
 credential recovery, control peers and the SparkX helper. Generic components live
 in `pkg/`; SparkClaw-specific bindings live in `extensions/sparkclaw/`.
-Transport still uses HTTP submission plus continuous WebSocket receive. Duplex
-WebSocket is subsequent design work. Imported source retains the licensing and
-provenance recorded in [NOTICE](NOTICE).
+Since that import, the Relay server in this repository has moved its data plane
+to a duplex WebSocket candidate binding (`iscp.relay.duplex.v1` at
+`/v2/relay/duplex`). It no longer serves HTTP submission or the separate
+WebSocket receive path, which answer 410. The normative binding in
+[spec/relay.md](spec/relay.md) is unchanged; see the status note there.
+Imported source retains the licensing and provenance recorded in
+[NOTICE](NOTICE).
 
 ## Origin
 
@@ -88,7 +92,7 @@ examples/                     Device/watch simulator examples
 
 ## Requirements
 
-- Go 1.25.x.
+- Go 1.25.5 or a later 1.25.x release.
 - Bash for Linux/macOS repository scripts.
 - PowerShell 7 or Windows PowerShell for the Windows-compatible script entry
   points.
@@ -117,6 +121,10 @@ Start the reference environment:
 ```bash
 docker compose -f deploy/docker-compose/docker-compose.yaml up --build
 ```
+
+A fresh environment carries no envelope until its Relay domain is bootstrapped
+for the duplex binding; see [Installation notes](docs/operations/install.md).
+`./scripts/release-gate.sh` does this for the services it starts.
 
 Default local endpoints:
 

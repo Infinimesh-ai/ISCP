@@ -5,6 +5,18 @@ access, routes opaque envelopes, stores offline queues, and emits relay receipts
 
 ## REST API
 
+> Status of the bindings in v0.2. The REST endpoints below and the WebSocket
+> API that follows remain the normative Relay binding. The Relay server
+> shipped in this repository (`pkg/server/relay`) does not serve that data
+> plane. It implements the duplex candidate binding instead: one authenticated
+> WebSocket per device at `/v2/relay/duplex` with subprotocol
+> `iscp.relay.duplex.v1`, described by the schemas
+> `pkg/iscp/duplex/schemas/candidates/relay.duplex.v1.json` and
+> `relay.acceptance.v1.json`. It answers `POST /v2/relay/envelopes` and
+> `GET /v2/relay/connect` with 410 `transport_upgrade_required`. The duplex
+> binding is a candidate and is not specified here. Conformance case
+> P1-SVC-003 accepts either binding.
+
 - `GET /.well-known/iscp/relay`
 - `POST /v2/relay/devices/bind-self`
 - `POST /v2/relay/devices/register-with-ticket`
@@ -113,7 +125,13 @@ connection after 55 seconds. Ping/Pong runs independently of delivery. The
 deployment no longer applies artificial request-rate or cumulative allowances.
 Identity, authorization, message-size bounds and actual resource failures remain.
 
-Envelope submission still uses the REST endpoint above. The receive socket does
-not accept business submission frames. No duplex transport binding is introduced
-by this baseline. See the [baseline scope and validation](../docs/sparkclaw-baseline.md)
-for persistent signers, queued-receipt indexing and optional node-authority adapters.
+At the baseline import, envelope submission used the REST endpoint above and
+the receive socket accepted no submission frames. That is no longer so: the
+Relay in this repository now accepts and delivers envelopes on the duplex
+candidate binding described in the status note under "REST API", and answers
+the REST submission and WebSocket receive paths with 410. A domain serves the
+duplex binding only after the operator action in
+[duplex maintenance](../docs/duplex-maintenance.md). See the
+[baseline scope and validation](../docs/sparkclaw-baseline.md) for the import
+itself: persistent signers, queued-receipt indexing and optional
+node-authority adapters.

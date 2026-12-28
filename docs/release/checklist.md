@@ -40,7 +40,11 @@ P0 case, empty P0 suite, placeholder report, or undocumented residual risk.
 - `./scripts/release-gate.sh`
 
 The release gate starts or detects the Docker Compose PostgreSQL, Relay, and
-Trust Root services before release conformance validation.
+Trust Root services before release conformance validation. Right after that it
+runs the Relay duplex bootstrap gate (`scripts/relay-duplex-bootstrap.sh`),
+which activates the gate's local-lab Relay domain for the duplex binding so
+that the service conformance cases can submit envelopes. That gate is a step
+of `./scripts/release-gate.sh` only and refuses to run on its own.
 
 Windows-compatible PowerShell mirrors are kept under `scripts/*.ps1`.
 
@@ -50,6 +54,8 @@ Release validation writes local evidence under:
 
 - `conformance/report.json`
 - `dist/release-gate-summary.json`
+- `dist/relay-duplex-bootstrap.json`, and `dist/relay-duplex-genesis.json`
+  when this run performed the bootstrap
 - `dist/openapi-check.json`
 - `dist/schema-check.json`
 - `dist/traceability-check.json`

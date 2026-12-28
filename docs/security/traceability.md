@@ -27,7 +27,7 @@ MUST and MUST NOT to have executable evidence or an explicit blocking gap.
 | ISCP-SB-019 | SecureEnvelope AAD MUST bind route metadata. | `pkg/iscp/envelope`; conformance `P0-SEC-011` | Covered |
 | ISCP-SB-020 | Route metadata tampering MUST fail AEAD authentication. | Envelope negative tests and conformance `P0-SEC-011` | Covered |
 | ISCP-SB-021 | Production profile MUST reject unsigned descriptors. | `pkg/iscp/config`; descriptor tests; conformance `P0-SEC-002` | Covered |
-| ISCP-SB-022 | Production profile MUST reject bearer-only relay access. | Profile gate rejects `allow_bearer_only_access`; Relay WebSocket requires device proof; Relay REST envelope submission requires `X-ISCP-Access-Proof` in production | Covered |
+| ISCP-SB-022 | Production profile MUST reject bearer-only relay access. | Profile gate rejects `allow_bearer_only_access`; a Relay duplex connection authenticates with the access credential and a device proof bound to the connection challenge; Relay HTTP requests that present an access credential require `X-ISCP-Access-Proof` in production | Covered |
 | ISCP-SB-023 | Production profile MUST reject plaintext debug. | `pkg/iscp/config`; conformance `P0-SEC-001` | Covered |
 | ISCP-SB-024 | Logs, errors, audit records, panic output, and CLI output MUST NOT reveal private keys, refresh credential plaintext, access token plaintext, session keys, or plaintext business payloads. | Redaction helpers, CLI tests, conformance `P0-SEC-016` | Covered |
 | ISCP-SB-025 | Secret redaction MUST run before structured logs are emitted. | `slog.ReplaceAttr` wiring in service entrypoints | Covered |

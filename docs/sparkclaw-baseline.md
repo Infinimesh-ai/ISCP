@@ -34,6 +34,12 @@ mechanical.
 
 ## Behavior at this baseline
 
+This section describes the tree as it was imported. Since then the Relay in
+this repository has moved its data plane to the duplex candidate binding: it
+no longer serves `POST /v2/relay/envelopes` or `GET /v2/relay/connect`, which
+answer 410. See the status note in [spec/relay.md](../spec/relay.md) and
+[duplex maintenance](duplex-maintenance.md).
+
 Envelope submission still uses HTTP `POST /v2/relay/envelopes`. A device receives
 continuously over `GET /v2/relay/connect` after the existing challenge/READY
 exchange. The old fixed 55-second receive window is gone. Idle heartbeat handling
