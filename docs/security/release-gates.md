@@ -37,7 +37,6 @@ generated conformance report reaches a Go decision.
 ./scripts/generate-openapi.sh
 ./scripts/generate-schemas.sh
 ./scripts/traceability.sh
-./scripts/relay-duplex-bootstrap.sh
 ./scripts/postgres-check.sh
 ./scripts/helm-check.sh
 ./scripts/sbom.sh
@@ -61,11 +60,20 @@ The traceability gate validates that every MUST and MUST NOT in
 `spec/security-baseline.md` is represented in
 `docs/security/traceability.md` with Covered status and evidence.
 
-The Relay duplex bootstrap gate performs the fresh-domain operator action of
-`docs/duplex-maintenance.md` for the gate's own local-lab Compose services, so
-that the service interoperability suite can submit envelopes on the duplex
-binding. It records the genesis evidence it attested under `dist/`, refuses
-every other profile, and leaves an already active domain unchanged.
+The Relay duplex bootstrap gate (`scripts/relay-duplex-bootstrap.sh`) is a step
+of `./scripts/release-gate.sh`, not a command to run on its own. It performs
+the fresh-domain operator action of `docs/duplex-maintenance.md` for the
+local-lab Compose services the gate started, so that the service
+interoperability suite can submit envelopes on the duplex binding. It acts only
+when the release gate has set `ISCP_RELEASE_GATE_COMPOSE=1` for the database it
+started, and refuses every profile but local-lab; for any other database use
+`iscp-relay-maintenance bootstrap-empty`. It writes
+`dist/relay-duplex-bootstrap.json`, whose `status` is `bootstrapped` when this
+run performed the bootstrap, with the genesis record it attested in
+`dist/relay-duplex-genesis.json`, or `already_active` when the domain was
+active from an earlier run, in which case this run changes nothing and attests
+nothing. The genesis record states its basis: the gate does not establish that
+the database was created in the same run.
 
 The PostgreSQL gate validates the Compose database schema, exercises durable
 Relay and Trust Root proof nonce replay rejection, and verifies Relay persistent

@@ -175,6 +175,9 @@ start_compose_services() {
     export ISCP_RELAY_ENDPOINT="http://${runner_address}:${relay_port}"
     export ISCP_TRUST_ENDPOINT="http://${runner_address}:${trust_port}"
     export ISCP_DATABASE_URL="postgres://iscp:iscp-local-password@${probe_address}:${postgres_port}/iscp?sslmode=disable"
+    # Tells relay-duplex-bootstrap that ISCP_DATABASE_URL is the PostgreSQL of
+    # the Compose services started above. Nothing else sets it.
+    export ISCP_RELEASE_GATE_COMPOSE=1
 
     compose_details_json="$(printf '{"compose_file":"deploy/docker-compose/docker-compose.yaml","services":["postgres","relay","trust-root"],"bind_address":%s,"postgres_port":%s,"host_probe":{"relay_endpoint":%s,"trust_endpoint":%s},"conformance":{"go_execution":%s,"relay_endpoint":%s,"trust_endpoint":%s}}' \
         "$(json_string "${bind_address}")" \

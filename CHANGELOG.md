@@ -103,7 +103,10 @@ endpoints gain normative typed responses.
   fails the case, and so does a 410 that is not followed by a working duplex
   submission.
 - The release gate bootstraps its own local-lab domain for the duplex binding
-  (`scripts/relay-duplex-bootstrap.sh`) before the conformance run.
+  (`scripts/relay-duplex-bootstrap.sh`) before the conformance run. The step
+  acts only inside the release gate, on the Compose services the gate started,
+  and `dist/relay-duplex-bootstrap.json` says whether this run performed the
+  bootstrap or found the domain already active.
 
 ## 0.1.0 - 2026-07-04
 

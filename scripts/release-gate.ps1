@@ -174,6 +174,9 @@ function Start-ComposeServices {
     $env:ISCP_RELAY_ENDPOINT = "http://${runnerAddress}:$relayPort"
     $env:ISCP_TRUST_ENDPOINT = "http://${runnerAddress}:$trustPort"
     $env:ISCP_DATABASE_URL = "postgres://iscp:iscp-local-password@${probeAddress}:$postgresPort/iscp?sslmode=disable"
+    # Tells relay-duplex-bootstrap that ISCP_DATABASE_URL is the PostgreSQL of
+    # the Compose services started above. Nothing else sets it.
+    $env:ISCP_RELEASE_GATE_COMPOSE = "1"
 
     return [ordered]@{
         compose_file = "deploy/docker-compose/docker-compose.yaml"
