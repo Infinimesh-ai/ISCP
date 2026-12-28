@@ -49,6 +49,9 @@ type managedCredentialProvider struct {
 	closed      bool
 	key         []byte
 	path        string
+	// workers counts the recovery flight and the subscription watchers. They
+	// are added under mu while the provider is open, so Close can wait for them.
+	workers sync.WaitGroup
 }
 
 func (r *RelayClient) CredentialProvider() CredentialProvider {
@@ -233,6 +236,7 @@ retry:
 		p.flight = f
 		expected := p.state.Generation
 		version := p.state.Version
+		p.workers.Add(1)
 		go p.recover(f, expected, version)
 	}
 	p.mu.Unlock()
@@ -275,6 +279,7 @@ func (p *managedCredentialProvider) leaseCurrent(ctx context.Context, lease Cred
 	return !p.closed && !p.state.Invalidated && p.state.Lease != nil && p.state.Version == lease.StateVersion && time.Now().Before(p.state.Lease.ExpiresAt), nil
 }
 func (p *managedCredentialProvider) recover(f *credentialFlight, expected CredentialGeneration, version uint64) {
+	defer p.workers.Done()
 	ctx, cancel := context.WithTimeout(p.root, 30*time.Second)
 	defer cancel()
 	lease, err := p.recovery(ctx, p.binding, expected)
@@ -453,8 +458,10 @@ func (p *managedCredentialProvider) Subscribe(ctx context.Context, binding Crede
 	if p.state.Reason != "" {
 		ch <- p.eventLocked()
 	}
+	p.workers.Add(1)
 	p.mu.Unlock()
 	go func() {
+		defer p.workers.Done()
 		select {
 		case <-ctx.Done():
 		case <-p.root.Done():
@@ -468,13 +475,21 @@ func (p *managedCredentialProvider) Subscribe(ctx context.Context, binding Crede
 	}()
 	return ch
 }
+
+// Close returns only after the recovery flight has ended. No waiter owns that
+// flight: an EnsureAccess caller leaves on its own context while the flight goes
+// on to persist the lease and to run the installation callback, which writes
+// the owner's control journal. Canceling it is therefore not enough; an owner
+// that has closed the provider must be able to rely on nothing of it running.
+// The wait is bounded by what the callbacks themselves allow after cancellation.
 func (p *managedCredentialProvider) Close() error {
+	// Cancellation precedes the mutex, so a flight blocked on a file lock or in
+	// a callback can release itself.
+	p.cancel()
 	p.mu.Lock()
-	if !p.closed {
-		p.closed = true
-		p.cancel()
-	}
+	p.closed = true
 	p.mu.Unlock()
+	p.workers.Wait()
 	return nil
 }
 func copyCredentialLease(v CredentialLease) CredentialLease {
